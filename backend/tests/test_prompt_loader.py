@@ -1,0 +1,63 @@
+import pytest
+
+from backend.app.prompts.loader import (
+    load_prompt_template,
+    render_discovery_prompt,
+    render_prompt,
+)
+
+
+def test_load_discovery_prompt_template() -> None:
+    template = load_prompt_template("discovery")
+
+    assert "You are the Discovery Agent" in template
+    assert "{user_message}" in template
+    assert "{current_datetime}" in template
+
+
+def test_render_discovery_prompt_inserts_values() -> None:
+    prompt = render_discovery_prompt(
+        user_message="I want to watch Interstellar this weekend.",
+        current_datetime="2026-05-31 10:00:00",
+    )
+
+    assert "I want to watch Interstellar this weekend." in prompt
+    assert "2026-05-31 10:00:00" in prompt
+    assert "{user_message}" not in prompt
+    assert "{current_datetime}" not in prompt
+
+
+def test_missing_prompt_file_raises_error() -> None:
+    with pytest.raises(FileNotFoundError):
+        load_prompt_template("missing_prompt")
+
+
+def test_missing_template_value_raises_error() -> None:
+    with pytest.raises(KeyError):
+        render_prompt("discovery", user_message="Hello")
+        
+        
+        
+def test_load_memory_extraction_prompt_template() -> None:
+    template = load_prompt_template("memory_extraction")
+
+    assert "You are the Memory Extraction Agent" in template
+    assert "{user_message}" in template
+    assert "{discovery_result}" in template
+    assert "{current_datetime}" in template
+
+
+def test_render_memory_extraction_prompt_inserts_values() -> None:
+    prompt = render_prompt(
+        "memory_extraction",
+        user_message="I want to watch Interstellar this weekend.",
+        discovery_result='{"primary_intent": "create_watchlist_item"}',
+        current_datetime="2026-05-31 10:00:00",
+    )
+
+    assert "I want to watch Interstellar this weekend." in prompt
+    assert '{"primary_intent": "create_watchlist_item"}' in prompt
+    assert "2026-05-31 10:00:00" in prompt
+    assert "{user_message}" not in prompt
+    assert "{discovery_result}" not in prompt
+    assert "{current_datetime}" not in prompt
