@@ -250,3 +250,211 @@ def test_query_terms_remove_stopwords_and_short_words(db_session) -> None:
     terms = service._query_terms("What movie did I want to watch?")
 
     assert terms == ["movie", "want", "watch"]
+    
+    
+class FakeEmbeddingService:
+    def __init__(self) -> None:
+        self.last_text = None
+
+    def embed_text(self, text: str) -> list[float]:
+        self.last_text = text
+        return [0.1, 0.2, 0.3]
+
+
+class FakeVectorStoreService:
+    def __init__(self, response: dict) -> None:
+        self.response = response
+        self.last_query_embedding = None
+        self.last_user_id = None
+        self.last_n_results = None
+
+    def query_memories(
+        self,
+        query_embedding: list[float],
+        user_id: int,
+        n_results: int = 5,
+    ) -> dict:
+        self.last_query_embedding = query_embedding
+        self.last_user_id = user_id
+        self.last_n_results = n_results
+        return self.response
+
+
+def test_vector_search_finds_memory_by_chroma_id(db_session) -> None:
+    memory = save_memory(
+        db_session=db_session,
+        raw_input="I want to watch Fight Club this weekend.",
+        summary="User wants to watch Fight Club this weekend.",
+        intent="create_watchlist_item",
+        memory_type="watchlist",
+        importance_score=5,
+        entities=[],
+        keywords=[],
+    )
+    embedding_service = FakeEmbeddingService()
+    vector_store_service = FakeVectorStoreService(
+        response={
+            "ids": [[str(memory.id)]],
+            "distances": [[0.25]],
+        }
+    )
+    service = RetrievalService(
+        db=db_session,
+        embedding_service=embedding_service,
+        vector_store_service=vector_store_service,
+    )
+
+    results = service.search_vector(
+        RetrievalQuery(query="What movie did I want to watch?", limit=3)
+    )
+
+    assert embedding_service.last_text == "What movie did I want to watch?"
+    assert vector_store_service.last_query_embedding == [0.1, 0.2, 0.3]
+    assert vector_store_service.last_user_id == 1
+    assert vector_store_service.last_n_results == 3
+
+    assert len(results) == 1
+    assert results[0].memory_id == memory.id
+    assert results[0].summary == "User wants to watch Fight Club this weekend."
+    assert results[0].sources == ["vector"]
+    assert results[0].matched_terms == ["What movie did I want to watch?"]
+    assert results[0].score == 5.75
+
+
+def test_vector_search_requires_vector_dependencies(db_session) -> None:
+    service = RetrievalService(db=db_session)
+
+    with pytest.raises(
+        ValueError,
+        match="embedding_service and vector_store_service are required for vector search",
+    ):
+        service.search_vector(
+            RetrievalQuery(query="What movie did I want to watch?")
+        )
+
+
+def test_vector_search_skips_missing_memory_ids(db_session) -> None:
+    service = RetrievalService(
+        db=db_session,
+        embedding_service=FakeEmbeddingService(),
+        vector_store_service=FakeVectorStoreService(
+            response={
+                "ids": [["999"]],
+                "distances": [[0.1]],
+            }
+        ),
+    )
+
+    results = service.search_vector(
+        RetrievalQuery(query="What movie did I want to watch?")
+    )
+
+    assert results == []
+
+
+def test_vector_search_skips_inactive_memory(db_session) -> None:
+    memory = save_memory(
+        db_session=db_session,
+        raw_input="I want to watch Fight Club.",
+        summary="User wants to watch Fight Club.",
+        intent="create_watchlist_item",
+        memory_type="watchlist",
+        importance_score=5,
+        entities=[],
+        keywords=[],
+    )
+    memory.is_active = False
+    db_session.commit()
+
+    service = RetrievalService(
+        db=db_session,
+        embedding_service=FakeEmbeddingService(),
+        vector_store_service=FakeVectorStoreService(
+            response={
+                "ids": [[str(memory.id)]],
+                "distances": [[0.1]],
+            }
+        ),
+    )
+
+    results = service.search_vector(
+        RetrievalQuery(query="What movie did I want to watch?")
+    )
+
+    assert results == []
+
+
+def test_vector_search_respects_memory_type_filter(db_session) -> None:
+    watchlist_memory = save_memory(
+        db_session=db_session,
+        raw_input="I want to watch Fight Club.",
+        summary="User wants to watch Fight Club.",
+        intent="create_watchlist_item",
+        memory_type="watchlist",
+        importance_score=5,
+        entities=[],
+        keywords=[],
+    )
+
+    service = RetrievalService(
+        db=db_session,
+        embedding_service=FakeEmbeddingService(),
+        vector_store_service=FakeVectorStoreService(
+            response={
+                "ids": [[str(watchlist_memory.id)]],
+                "distances": [[0.1]],
+            }
+        ),
+    )
+
+    results = service.search_vector(
+        RetrievalQuery(
+            query="What movie did I want to watch?",
+            memory_types=["task"],
+        )
+    )
+
+    assert results == []
+
+
+def test_vector_search_sorts_by_score(db_session) -> None:
+    high_importance = save_memory(
+        db_session=db_session,
+        raw_input="Important project deadline.",
+        summary="User has an important project deadline.",
+        intent="save_memory",
+        memory_type="project",
+        importance_score=9,
+        entities=[],
+        keywords=[],
+    )
+    low_importance = save_memory(
+        db_session=db_session,
+        raw_input="Casual movie plan.",
+        summary="User wants to watch a movie.",
+        intent="create_watchlist_item",
+        memory_type="watchlist",
+        importance_score=4,
+        entities=[],
+        keywords=[],
+    )
+
+    service = RetrievalService(
+        db=db_session,
+        embedding_service=FakeEmbeddingService(),
+        vector_store_service=FakeVectorStoreService(
+            response={
+                "ids": [[str(low_importance.id), str(high_importance.id)]],
+                "distances": [[0.1, 0.1]],
+            }
+        ),
+    )
+
+    results = service.search_vector(
+        RetrievalQuery(query="What important thing did I mention?")
+    )
+
+    assert [result.memory_id for result in results] == [
+        high_importance.id,
+        low_importance.id,
+    ]

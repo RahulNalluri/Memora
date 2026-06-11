@@ -1,4 +1,5 @@
 import re
+from typing import Any
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -6,11 +7,14 @@ from sqlalchemy.orm import Session
 from backend.app.core.config import get_settings
 from backend.app.db.models import Memory, MemoryEntity, MemoryKeyword
 from backend.app.schemas.retrieval import RetrievalQuery, RetrievalResult
+from backend.app.services.embedding import EmbeddingService
+from backend.app.services.vector_store import VectorStoreService
 
 
 KEYWORD_MATCH_SCORE = 3.0
 ENTITY_MATCH_SCORE = 4.0
 METADATA_MATCH_SCORE = 2.0
+VECTOR_MATCH_BASE_SCORE = 5.0
 IMPORTANCE_SCORE_WEIGHT = 0.2
 
 STOPWORDS = {
@@ -52,9 +56,16 @@ STOPWORDS = {
 
 
 class RetrievalService:
-    def __init__(self, db: Session) -> None:
+    def __init__(
+        self,
+        db: Session,
+        embedding_service: EmbeddingService | None = None,
+        vector_store_service: VectorStoreService | None = None,
+    ) -> None:
         self.db = db
         self.settings = get_settings()
+        self.embedding_service = embedding_service
+        self.vector_store_service = vector_store_service
 
     def search_sqlite(self, query: RetrievalQuery) -> list[RetrievalResult]:
         results_by_memory_id: dict[int, RetrievalResult] = {}
@@ -72,10 +83,70 @@ class RetrievalService:
             results_by_memory_id=results_by_memory_id,
         )
 
-        results = list(results_by_memory_id.values())
-        results.sort(key=lambda result: result.score, reverse=True)
+        return self._sort_and_limit(
+            results=list(results_by_memory_id.values()),
+            limit=query.limit,
+        )
 
-        return results[: query.limit]
+    def search_vector(self, query: RetrievalQuery) -> list[RetrievalResult]:
+        if self.embedding_service is None or self.vector_store_service is None:
+            raise ValueError(
+                "embedding_service and vector_store_service are required for vector search"
+            )
+
+        query_embedding = self.embedding_service.embed_text(query.query)
+        vector_response = self.vector_store_service.query_memories(
+            query_embedding=query_embedding,
+            user_id=query.user_id,
+            n_results=query.limit,
+        )
+
+        return self._vector_response_to_results(
+            vector_response=vector_response,
+            query=query,
+        )
+
+    def _vector_response_to_results(
+        self,
+        vector_response: dict[str, Any],
+        query: RetrievalQuery,
+    ) -> list[RetrievalResult]:
+        ids = vector_response.get("ids", [[]])[0]
+        distances = vector_response.get("distances", [[]])[0]
+
+        results: list[RetrievalResult] = []
+
+        for index, memory_id_value in enumerate(ids):
+            try:
+                memory_id = int(memory_id_value)
+            except (TypeError, ValueError):
+                continue
+            memory = self._get_active_memory(
+                memory_id=memory_id,
+                user_id=query.user_id,
+            )
+
+            if memory is None:
+                continue
+
+            if not self._memory_type_allowed(memory, query):
+                continue
+
+            distance = distances[index] if index < len(distances) else None
+            vector_score = self._vector_score(distance)
+
+            results.append(
+                RetrievalResult(
+                    memory_id=memory.id,
+                    summary=memory.summary,
+                    memory_type=memory.memory_type,
+                    score=vector_score + self._importance_boost(memory),
+                    sources=["vector"],
+                    matched_terms=[query.query],
+                )
+            )
+
+        return self._sort_and_limit(results=results, limit=query.limit)
 
     def _apply_keyword_matches(
         self,
@@ -211,6 +282,21 @@ class RetrievalService:
             dict.fromkeys([*existing_result.matched_terms, matched_term])
         )
 
+    def _get_active_memory(
+        self,
+        memory_id: int,
+        user_id: int,
+    ) -> Memory | None:
+        return (
+            self.db.query(Memory)
+            .filter(
+                Memory.id == memory_id,
+                Memory.user_id == user_id,
+                Memory.is_active.is_(True),
+            )
+            .first()
+        )
+
     def _memory_type_allowed(
         self,
         memory: Memory,
@@ -239,3 +325,17 @@ class RetrievalService:
                 terms.append(term)
 
         return terms
+
+    def _vector_score(self, distance: float | None) -> float:
+        if distance is None:
+            return VECTOR_MATCH_BASE_SCORE
+
+        return max(0.0, VECTOR_MATCH_BASE_SCORE - float(distance))
+
+    def _sort_and_limit(
+        self,
+        results: list[RetrievalResult],
+        limit: int,
+    ) -> list[RetrievalResult]:
+        results.sort(key=lambda result: result.score, reverse=True)
+        return results[:limit]
