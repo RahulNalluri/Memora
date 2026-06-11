@@ -458,3 +458,151 @@ def test_vector_search_sorts_by_score(db_session) -> None:
         high_importance.id,
         low_importance.id,
     ]
+    
+def test_hybrid_search_merges_sqlite_and_vector_results(db_session) -> None:
+    memory = save_memory(
+        db_session=db_session,
+        raw_input="I want to watch Fight Club this weekend.",
+        summary="User wants to watch Fight Club this weekend.",
+        intent="create_watchlist_item",
+        memory_type="watchlist",
+        importance_score=5,
+        entities=[
+            {
+                "text": "Fight Club",
+                "type": "movie",
+                "normalized_value": "fight club",
+            }
+        ],
+        keywords=["movie", "fight", "club"],
+    )
+
+    service = RetrievalService(
+        db=db_session,
+        embedding_service=FakeEmbeddingService(),
+        vector_store_service=FakeVectorStoreService(
+            response={
+                "ids": [[str(memory.id)]],
+                "distances": [[0.25]],
+            }
+        ),
+    )
+
+    results = service.search_hybrid(
+        RetrievalQuery(query="Fight Club movie", limit=5)
+    )
+
+    assert len(results) == 1
+    assert results[0].memory_id == memory.id
+    assert set(results[0].sources) == {"keyword", "entity", "metadata", "vector"}
+    assert "Fight Club" in results[0].matched_terms
+    assert "Fight Club movie" in results[0].matched_terms
+
+
+def test_hybrid_search_works_without_vector_dependencies(db_session) -> None:
+    save_memory(
+        db_session=db_session,
+        raw_input="I prefer short explanations.",
+        summary="User prefers short explanations.",
+        intent="preference_update",
+        memory_type="preference",
+        importance_score=5,
+        entities=[],
+        keywords=["short", "explanations"],
+    )
+
+    service = RetrievalService(db=db_session)
+
+    results = service.search_hybrid(
+        RetrievalQuery(query="short explanations")
+    )
+
+    assert len(results) == 1
+    assert results[0].memory_type == "preference"
+    assert set(results[0].sources) == {"keyword", "metadata"}
+
+
+def test_hybrid_search_combines_different_results_and_sorts(db_session) -> None:
+    sqlite_memory = save_memory(
+        db_session=db_session,
+        raw_input="I prefer short explanations.",
+        summary="User prefers short explanations.",
+        intent="preference_update",
+        memory_type="preference",
+        importance_score=5,
+        entities=[],
+        keywords=["short", "explanations"],
+    )
+    vector_memory = save_memory(
+        db_session=db_session,
+        raw_input="I want to watch Fight Club.",
+        summary="User wants to watch Fight Club.",
+        intent="create_watchlist_item",
+        memory_type="watchlist",
+        importance_score=8,
+        entities=[],
+        keywords=[],
+    )
+
+    service = RetrievalService(
+        db=db_session,
+        embedding_service=FakeEmbeddingService(),
+        vector_store_service=FakeVectorStoreService(
+            response={
+                "ids": [[str(vector_memory.id)]],
+                "distances": [[0.1]],
+            }
+        ),
+    )
+
+    results = service.search_hybrid(
+        RetrievalQuery(query="short explanations", limit=5)
+    )
+
+    assert [result.memory_id for result in results] == [
+        sqlite_memory.id,
+        vector_memory.id,
+    ]
+    assert "keyword" in results[0].sources
+    assert "vector" in results[1].sources
+
+
+def test_hybrid_search_respects_limit_after_merging(db_session) -> None:
+    for index in range(3):
+        save_memory(
+            db_session=db_session,
+            raw_input=f"I want to watch movie {index}.",
+            summary=f"User wants to watch movie {index}.",
+            intent="create_watchlist_item",
+            memory_type="watchlist",
+            importance_score=5,
+            entities=[],
+            keywords=["movie"],
+        )
+
+    service = RetrievalService(db=db_session)
+
+    results = service.search_hybrid(
+        RetrievalQuery(query="movie", limit=2)
+    )
+
+    assert len(results) == 2
+
+
+def test_vector_search_skips_invalid_chroma_ids(db_session) -> None:
+    service = RetrievalService(
+        db=db_session,
+        embedding_service=FakeEmbeddingService(),
+        vector_store_service=FakeVectorStoreService(
+            response={
+                "ids": [["not-an-int"]],
+                "distances": [[0.1]],
+            }
+        ),
+    )
+
+    results = service.search_vector(
+        RetrievalQuery(query="What movie did I want to watch?")
+    )
+
+    assert results == []

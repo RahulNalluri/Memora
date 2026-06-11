@@ -105,6 +105,18 @@ class RetrievalService:
             vector_response=vector_response,
             query=query,
         )
+    def search_hybrid(self, query: RetrievalQuery) -> list[RetrievalResult]:
+        sqlite_results = self.search_sqlite(query)
+
+        try:
+            vector_results = self.search_vector(query)
+        except ValueError:
+            vector_results = []
+
+        return self._merge_results(
+            results=[*sqlite_results, *vector_results],
+            limit=query.limit,
+        )
 
     def _vector_response_to_results(
         self,
@@ -331,7 +343,36 @@ class RetrievalService:
             return VECTOR_MATCH_BASE_SCORE
 
         return max(0.0, VECTOR_MATCH_BASE_SCORE - float(distance))
+    
+    def _merge_results(
+        self,
+        results: list[RetrievalResult],
+        limit: int,
+    ) -> list[RetrievalResult]:
+        merged_by_memory_id: dict[int, RetrievalResult] = {}
 
+        for result in results:
+            existing_result = merged_by_memory_id.get(result.memory_id)
+
+            if existing_result is None:
+                merged_by_memory_id[result.memory_id] = result
+                continue
+
+            existing_result.score += result.score
+            existing_result.sources = list(
+                dict.fromkeys([*existing_result.sources, *result.sources])
+            )
+            existing_result.matched_terms = list(
+                dict.fromkeys([*existing_result.matched_terms, *result.matched_terms])
+            )
+
+        return self._sort_and_limit(
+            results=list(merged_by_memory_id.values()),
+            limit=limit,
+        )
+    
+    
+    
     def _sort_and_limit(
         self,
         results: list[RetrievalResult],
