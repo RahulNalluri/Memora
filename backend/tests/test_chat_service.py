@@ -1,0 +1,758 @@
+from datetime import datetime
+import pytest
+
+from backend.app.schemas.chat import ChatRequest
+from backend.app.schemas.discovery import DiscoveryResult
+from backend.app.services.chat import ChatService
+
+
+class FakeConversation:
+    def __init__(self, conversation_id: int, title: str | None = None) -> None:
+        self.id = conversation_id
+        self.title = title
+
+
+class FakeMessage:
+    def __init__(self, message_id: int, role: str, content: str) -> None:
+        self.id = message_id
+        self.role = role
+        self.content = content
+
+
+class FakeConversationService:
+    def __init__(self) -> None:
+        self.created_conversations = []
+        self.saved_messages = []
+        self.next_conversation_id = 1
+        self.next_message_id = 10
+
+    def create_conversation(self, title: str | None = None, user_id: int | None = None):
+        conversation = FakeConversation(
+            conversation_id=self.next_conversation_id,
+            title=title,
+        )
+        self.next_conversation_id += 1
+        self.created_conversations.append(
+            {
+                "title": title,
+                "user_id": user_id,
+            }
+        )
+        return conversation
+
+    def get_conversation(self, conversation_id: int, user_id: int | None = None):
+        return FakeConversation(conversation_id=conversation_id, title="Existing")
+
+    def save_message(
+        self,
+        conversation_id: int,
+        role: str,
+        content: str,
+        user_id: int | None = None,
+        message_metadata: dict | None = None,
+    ):
+        message = FakeMessage(
+            message_id=self.next_message_id,
+            role=role,
+            content=content,
+        )
+        self.next_message_id += 1
+        self.saved_messages.append(
+            {
+                "conversation_id": conversation_id,
+                "role": role,
+                "content": content,
+                "user_id": user_id,
+                "message_metadata": message_metadata,
+            }
+        )
+        return message
+
+
+class FakeDiscoveryService:
+    def __init__(self, discovery: DiscoveryResult) -> None:
+        self.discovery = discovery
+        self.last_user_message = None
+        self.last_current_datetime = None
+
+    def discover(self, user_message: str, current_datetime: datetime) -> DiscoveryResult:
+        self.last_user_message = user_message
+        self.last_current_datetime = current_datetime
+        return self.discovery
+
+
+class FakeMemoryExtractionService:
+    def extract(self, user_message, discovery_result, current_datetime):
+        raise AssertionError("Memory extraction should not run")
+
+
+class FakeMemoryService:
+    def save_memory(self, extraction, source_message_id, user_id):
+        raise AssertionError("Memory save should not run")
+
+
+class FakeRetrievalService:
+    def search_hybrid(self, query):
+        raise AssertionError("Retrieval should not run")
+
+
+class FakeContextBuilder:
+    def __init__(self) -> None:
+        self.last_results = None
+
+    def build_memory_context(self, results):
+        self.last_results = results
+        return "No relevant memories were found."
+
+
+class FakeResponseGenerationService:
+    def __init__(self) -> None:
+        self.last_user_message = None
+        self.last_retrieved_context = None
+        self.last_current_datetime = None
+
+    def generate_response(self, user_message, retrieved_context, current_datetime):
+        self.last_user_message = user_message
+        self.last_retrieved_context = retrieved_context
+        self.last_current_datetime = current_datetime
+        return "Hello. How can I help?"
+
+
+def make_greeting_discovery() -> DiscoveryResult:
+    return DiscoveryResult(
+        primary_intent="greeting",
+        memory_candidate=False,
+        memory_type=None,
+        importance_score=0,
+        requires_retrieval=False,
+        retrieval_targets=[],
+        requires_llm_response=True,
+        requires_action=False,
+        action_type=None,
+        entities=[],
+        keywords=[],
+        sensitive_data_detected=False,
+        sensitive_data_types=[],
+        should_store=False,
+        reasoning="Greeting only.",
+    )
+
+
+def build_chat_service(discovery: DiscoveryResult):
+    conversation_service = FakeConversationService()
+    discovery_service = FakeDiscoveryService(discovery=discovery)
+    context_builder = FakeContextBuilder()
+    response_generation_service = FakeResponseGenerationService()
+
+    service = ChatService(
+        conversation_service=conversation_service,
+        discovery_service=discovery_service,
+        memory_extraction_service=FakeMemoryExtractionService(),
+        memory_service=FakeMemoryService(),
+        retrieval_service=FakeRetrievalService(),
+        context_builder=context_builder,
+        response_generation_service=response_generation_service,
+    )
+
+    return {
+        "service": service,
+        "conversation_service": conversation_service,
+        "discovery_service": discovery_service,
+        "context_builder": context_builder,
+        "response_generation_service": response_generation_service,
+    }
+
+
+def test_chat_service_handles_basic_greeting_flow() -> None:
+    current_datetime = datetime(2026, 6, 12, 10, 0, 0)
+    parts = build_chat_service(discovery=make_greeting_discovery())
+
+    response = parts["service"].handle_message(
+        request=ChatRequest(message="Hello", user_id=1),
+        current_datetime=current_datetime,
+    )
+
+    assert response.assistant_response == "Hello. How can I help?"
+    assert response.conversation_id == 1
+    assert response.user_message_id == 10
+    assert response.assistant_message_id == 11
+    assert response.saved_memory_id is None
+    assert response.created_task_id is None
+    assert response.created_watchlist_item_id is None
+    assert response.retrieval_results == []
+    assert response.retrieved_context == "No relevant memories were found."
+
+    assert parts["conversation_service"].created_conversations == [
+        {
+            "title": "Hello",
+            "user_id": 1,
+        }
+    ]
+
+    assert parts["conversation_service"].saved_messages[0] == {
+        "conversation_id": 1,
+        "role": "user",
+        "content": "Hello",
+        "user_id": 1,
+        "message_metadata": None,
+    }
+
+    assert parts["conversation_service"].saved_messages[1]["role"] == "assistant"
+    assert parts["conversation_service"].saved_messages[1]["content"] == (
+        "Hello. How can I help?"
+    )
+    assert parts["conversation_service"].saved_messages[1]["message_metadata"] == {
+        "primary_intent": "greeting",
+        "saved_memory_id": None,
+        "created_task_id": None,
+        "created_watchlist_item_id": None,
+    }
+
+    assert parts["discovery_service"].last_user_message == "Hello"
+    assert parts["discovery_service"].last_current_datetime == current_datetime
+    assert parts["context_builder"].last_results == []
+    assert parts["response_generation_service"].last_user_message == "Hello"
+    assert parts["response_generation_service"].last_retrieved_context == (
+        "No relevant memories were found."
+    )
+    
+    
+from backend.app.schemas.memory_extraction import MemoryExtractionResult
+
+
+class FakeMemory:
+    def __init__(self, memory_id: int) -> None:
+        self.id = memory_id
+
+
+class FakeMemoryExtractionServiceWithResult:
+    def __init__(self, extraction: MemoryExtractionResult) -> None:
+        self.extraction = extraction
+        self.last_user_message = None
+        self.last_discovery_result = None
+        self.last_current_datetime = None
+
+    def extract(self, user_message, discovery_result, current_datetime):
+        self.last_user_message = user_message
+        self.last_discovery_result = discovery_result
+        self.last_current_datetime = current_datetime
+        return self.extraction
+
+
+class FakeMemoryServiceWithSave:
+    def __init__(self) -> None:
+        self.last_extraction = None
+        self.last_source_message_id = None
+        self.last_user_id = None
+
+    def save_memory(self, extraction, source_message_id, user_id):
+        self.last_extraction = extraction
+        self.last_source_message_id = source_message_id
+        self.last_user_id = user_id
+        return FakeMemory(memory_id=20)
+
+
+class FakeMemoryIndexingService:
+    def __init__(self) -> None:
+        self.last_memory = None
+
+    def index_memory(self, memory):
+        self.last_memory = memory
+
+
+def make_preference_discovery() -> DiscoveryResult:
+    return DiscoveryResult(
+        primary_intent="preference_update",
+        memory_candidate=True,
+        memory_type="preference",
+        importance_score=5,
+        requires_retrieval=False,
+        retrieval_targets=[],
+        requires_llm_response=True,
+        requires_action=False,
+        action_type=None,
+        entities=[],
+        keywords=["short", "answers"],
+        sensitive_data_detected=False,
+        sensitive_data_types=[],
+        should_store=True,
+        reasoning="User shared a useful preference.",
+    )
+
+
+def make_preference_extraction() -> MemoryExtractionResult:
+    return MemoryExtractionResult(
+        raw_input="I prefer short answers.",
+        summary="User prefers short answers.",
+        intent="preference_update",
+        memory_type="preference",
+        importance_score=5,
+        confidence_score=0.9,
+        entities=[],
+        keywords=["short", "answers"],
+        metadata={"preference_category": "communication_style"},
+    )
+
+
+def test_chat_service_saves_and_indexes_memory_when_discovery_allows_storage() -> None:
+    current_datetime = datetime(2026, 6, 12, 10, 0, 0)
+
+    conversation_service = FakeConversationService()
+    discovery_service = FakeDiscoveryService(discovery=make_preference_discovery())
+    extraction_service = FakeMemoryExtractionServiceWithResult(
+        extraction=make_preference_extraction()
+    )
+    memory_service = FakeMemoryServiceWithSave()
+    memory_indexing_service = FakeMemoryIndexingService()
+    context_builder = FakeContextBuilder()
+    response_generation_service = FakeResponseGenerationService()
+
+    service = ChatService(
+        conversation_service=conversation_service,
+        discovery_service=discovery_service,
+        memory_extraction_service=extraction_service,
+        memory_service=memory_service,
+        retrieval_service=FakeRetrievalService(),
+        context_builder=context_builder,
+        response_generation_service=response_generation_service,
+        memory_indexing_service=memory_indexing_service,
+    )
+
+    response = service.handle_message(
+        request=ChatRequest(message="I prefer short answers.", user_id=1),
+        current_datetime=current_datetime,
+    )
+
+    assert response.saved_memory_id == 20
+    assert response.created_task_id is None
+    assert response.created_watchlist_item_id is None
+
+    assert extraction_service.last_user_message == "I prefer short answers."
+    assert extraction_service.last_discovery_result.primary_intent == "preference_update"
+    assert extraction_service.last_current_datetime == current_datetime
+
+    assert memory_service.last_extraction.summary == "User prefers short answers."
+    assert memory_service.last_source_message_id == 10
+    assert memory_service.last_user_id == 1
+
+    assert memory_indexing_service.last_memory.id == 20
+
+    assistant_metadata = conversation_service.saved_messages[1]["message_metadata"]
+    assert assistant_metadata["saved_memory_id"] == 20
+    assert assistant_metadata["primary_intent"] == "preference_update"
+    
+    
+    
+class FakeTask:
+    def __init__(self, task_id: int) -> None:
+        self.id = task_id
+
+
+class FakeTaskService:
+    def __init__(self) -> None:
+        self.last_title = None
+        self.last_description = None
+        self.last_priority = None
+        self.last_source_message_id = None
+        self.last_source_memory_id = None
+        self.last_task_metadata = None
+        self.last_user_id = None
+
+    def create_task(
+        self,
+        title,
+        description=None,
+        priority="medium",
+        due_date=None,
+        category=None,
+        source_message_id=None,
+        source_memory_id=None,
+        task_metadata=None,
+        user_id=None,
+    ):
+        self.last_title = title
+        self.last_description = description
+        self.last_priority = priority
+        self.last_source_message_id = source_message_id
+        self.last_source_memory_id = source_memory_id
+        self.last_task_metadata = task_metadata
+        self.last_user_id = user_id
+        return FakeTask(task_id=30)
+
+
+def make_task_discovery() -> DiscoveryResult:
+    return DiscoveryResult(
+        primary_intent="create_task",
+        memory_candidate=True,
+        memory_type="task",
+        importance_score=8,
+        requires_retrieval=False,
+        retrieval_targets=[],
+        requires_llm_response=True,
+        requires_action=True,
+        action_type="create_task",
+        entities=["assignment", "tomorrow"],
+        keywords=["assignment", "submit", "task"],
+        sensitive_data_detected=False,
+        sensitive_data_types=[],
+        should_store=True,
+        reasoning="User wants to create a task.",
+    )
+
+
+def make_task_extraction() -> MemoryExtractionResult:
+    return MemoryExtractionResult(
+        raw_input="I have to submit my assignment tomorrow.",
+        summary="User needs to submit an assignment tomorrow.",
+        intent="create_task",
+        memory_type="task",
+        importance_score=8,
+        confidence_score=0.9,
+        entities=[],
+        keywords=["assignment", "submit", "task"],
+        metadata={
+            "title": "Submit assignment",
+            "due_text": "tomorrow",
+            "priority_hint": "high",
+        },
+    )
+
+
+def test_chat_service_creates_task_when_discovery_intent_is_create_task() -> None:
+    current_datetime = datetime(2026, 6, 12, 10, 0, 0)
+
+    conversation_service = FakeConversationService()
+    discovery_service = FakeDiscoveryService(discovery=make_task_discovery())
+    extraction_service = FakeMemoryExtractionServiceWithResult(
+        extraction=make_task_extraction()
+    )
+    memory_service = FakeMemoryServiceWithSave()
+    memory_indexing_service = FakeMemoryIndexingService()
+    task_service = FakeTaskService()
+
+    service = ChatService(
+        conversation_service=conversation_service,
+        discovery_service=discovery_service,
+        memory_extraction_service=extraction_service,
+        memory_service=memory_service,
+        retrieval_service=FakeRetrievalService(),
+        context_builder=FakeContextBuilder(),
+        response_generation_service=FakeResponseGenerationService(),
+        task_service=task_service,
+        memory_indexing_service=memory_indexing_service,
+    )
+
+    response = service.handle_message(
+        request=ChatRequest(
+            message="I have to submit my assignment tomorrow.",
+            user_id=1,
+        ),
+        current_datetime=current_datetime,
+    )
+
+    assert response.saved_memory_id == 20
+    assert response.created_task_id == 30
+    assert response.created_watchlist_item_id is None
+
+    assert task_service.last_title == "Submit assignment"
+    assert task_service.last_description == "User needs to submit an assignment tomorrow."
+    assert task_service.last_priority == "high"
+    assert task_service.last_source_message_id == 10
+    assert task_service.last_source_memory_id == 20
+    assert task_service.last_task_metadata == {
+        "title": "Submit assignment",
+        "due_text": "tomorrow",
+        "priority_hint": "high",
+    }
+    assert task_service.last_user_id == 1
+
+    assistant_metadata = conversation_service.saved_messages[1]["message_metadata"]
+    assert assistant_metadata["created_task_id"] == 30
+    assert assistant_metadata["saved_memory_id"] == 20
+    
+    
+    
+class FakeWatchlistItem:
+    def __init__(self, item_id: int) -> None:
+        self.id = item_id
+
+
+class FakeWatchlistService:
+    def __init__(self) -> None:
+        self.last_title = None
+        self.last_item_type = None
+        self.last_source_message_id = None
+        self.last_source_memory_id = None
+        self.last_watchlist_metadata = None
+        self.last_user_id = None
+
+    def create_item(
+        self,
+        title,
+        item_type="other",
+        planned_for=None,
+        source_message_id=None,
+        source_memory_id=None,
+        watchlist_metadata=None,
+        user_id=None,
+    ):
+        self.last_title = title
+        self.last_item_type = item_type
+        self.last_source_message_id = source_message_id
+        self.last_source_memory_id = source_memory_id
+        self.last_watchlist_metadata = watchlist_metadata
+        self.last_user_id = user_id
+        return FakeWatchlistItem(item_id=40)
+
+
+def make_watchlist_discovery() -> DiscoveryResult:
+    return DiscoveryResult(
+        primary_intent="create_watchlist_item",
+        memory_candidate=True,
+        memory_type="watchlist",
+        importance_score=5,
+        requires_retrieval=False,
+        retrieval_targets=[],
+        requires_llm_response=True,
+        requires_action=True,
+        action_type="create_watchlist_item",
+        entities=["Fight Club", "this weekend"],
+        keywords=["movie", "fight", "club", "watch"],
+        sensitive_data_detected=False,
+        sensitive_data_types=[],
+        should_store=True,
+        reasoning="User wants to add a movie to watchlist.",
+    )
+
+
+def make_watchlist_extraction() -> MemoryExtractionResult:
+    return MemoryExtractionResult(
+        raw_input="I want to watch Fight Club this weekend.",
+        summary="User wants to watch Fight Club this weekend.",
+        intent="create_watchlist_item",
+        memory_type="watchlist",
+        importance_score=5,
+        confidence_score=0.95,
+        entities=[
+            {
+                "text": "Fight Club",
+                "type": "movie",
+                "normalized_value": "fight club",
+            },
+            {
+                "text": "this weekend",
+                "type": "date",
+                "normalized_value": None,
+            },
+        ],
+        keywords=["movie", "fight", "club", "watch"],
+        metadata={
+            "item_type": "movie",
+            "planned_for_text": "this weekend",
+        },
+    )
+
+
+def test_chat_service_creates_watchlist_item_when_discovery_intent_is_create_watchlist_item() -> None:
+    current_datetime = datetime(2026, 6, 12, 10, 0, 0)
+
+    conversation_service = FakeConversationService()
+    discovery_service = FakeDiscoveryService(discovery=make_watchlist_discovery())
+    extraction_service = FakeMemoryExtractionServiceWithResult(
+        extraction=make_watchlist_extraction()
+    )
+    memory_service = FakeMemoryServiceWithSave()
+    memory_indexing_service = FakeMemoryIndexingService()
+    watchlist_service = FakeWatchlistService()
+
+    service = ChatService(
+        conversation_service=conversation_service,
+        discovery_service=discovery_service,
+        memory_extraction_service=extraction_service,
+        memory_service=memory_service,
+        retrieval_service=FakeRetrievalService(),
+        context_builder=FakeContextBuilder(),
+        response_generation_service=FakeResponseGenerationService(),
+        watchlist_service=watchlist_service,
+        memory_indexing_service=memory_indexing_service,
+    )
+
+    response = service.handle_message(
+        request=ChatRequest(
+            message="I want to watch Fight Club this weekend.",
+            user_id=1,
+        ),
+        current_datetime=current_datetime,
+    )
+
+    assert response.saved_memory_id == 20
+    assert response.created_task_id is None
+    assert response.created_watchlist_item_id == 40
+
+    assert watchlist_service.last_title == "Fight Club"
+    assert watchlist_service.last_item_type == "movie"
+    assert watchlist_service.last_source_message_id == 10
+    assert watchlist_service.last_source_memory_id == 20
+    assert watchlist_service.last_watchlist_metadata == {
+        "item_type": "movie",
+        "planned_for_text": "this weekend",
+    }
+    assert watchlist_service.last_user_id == 1
+
+    assistant_metadata = conversation_service.saved_messages[1]["message_metadata"]
+    assert assistant_metadata["created_watchlist_item_id"] == 40
+    assert assistant_metadata["saved_memory_id"] == 20
+    
+    
+from backend.app.schemas.retrieval import RetrievalResult
+
+
+class FakeRetrievalServiceWithResults:
+    def __init__(self, results: list[RetrievalResult]) -> None:
+        self.results = results
+        self.last_query = None
+
+    def search_hybrid(self, query):
+        self.last_query = query
+        return self.results
+
+
+class FakeContextBuilderWithResult:
+    def __init__(self, context: str) -> None:
+        self.context = context
+        self.last_results = None
+
+    def build_memory_context(self, results):
+        self.last_results = results
+        return self.context
+
+
+class FakeResponseGenerationServiceWithAnswer:
+    def __init__(self, answer: str) -> None:
+        self.answer = answer
+        self.last_user_message = None
+        self.last_retrieved_context = None
+        self.last_current_datetime = None
+
+    def generate_response(self, user_message, retrieved_context, current_datetime):
+        self.last_user_message = user_message
+        self.last_retrieved_context = retrieved_context
+        self.last_current_datetime = current_datetime
+        return self.answer
+
+
+def make_ask_memory_discovery() -> DiscoveryResult:
+    return DiscoveryResult(
+        primary_intent="ask_memory",
+        memory_candidate=False,
+        memory_type=None,
+        importance_score=0,
+        requires_retrieval=True,
+        retrieval_targets=["memories"],
+        requires_llm_response=True,
+        requires_action=True,
+        action_type="search_memory",
+        entities=[],
+        keywords=["movie", "watch"],
+        sensitive_data_detected=False,
+        sensitive_data_types=[],
+        should_store=False,
+        reasoning="User is asking about stored memory.",
+    )
+
+
+def test_chat_service_retrieves_context_and_generates_memory_based_response() -> None:
+    current_datetime = datetime(2026, 6, 12, 10, 0, 0)
+
+    retrieval_results = [
+        RetrievalResult(
+            memory_id=20,
+            summary="User wants to watch Fight Club this weekend.",
+            memory_type="watchlist",
+            score=8.5,
+            sources=["keyword", "vector"],
+            matched_terms=["movie", "watch"],
+        )
+    ]
+
+    retrieval_service = FakeRetrievalServiceWithResults(results=retrieval_results)
+    context_builder = FakeContextBuilderWithResult(
+        context=(
+            "Relevant memories:\n"
+            "1. [watchlist] User wants to watch Fight Club this weekend."
+        )
+    )
+    response_generation_service = FakeResponseGenerationServiceWithAnswer(
+        answer="You wanted to watch Fight Club this weekend."
+    )
+
+    service = ChatService(
+        conversation_service=FakeConversationService(),
+        discovery_service=FakeDiscoveryService(discovery=make_ask_memory_discovery()),
+        memory_extraction_service=FakeMemoryExtractionService(),
+        memory_service=FakeMemoryService(),
+        retrieval_service=retrieval_service,
+        context_builder=context_builder,
+        response_generation_service=response_generation_service,
+    )
+
+    response = service.handle_message(
+        request=ChatRequest(
+            message="What movie did I want to watch?",
+            user_id=1,
+        ),
+        current_datetime=current_datetime,
+    )
+
+    assert retrieval_service.last_query.query == "What movie did I want to watch?"
+    assert retrieval_service.last_query.user_id == 1
+    assert retrieval_service.last_query.limit == 5
+
+    assert context_builder.last_results == retrieval_results
+    assert response_generation_service.last_retrieved_context == (
+        "Relevant memories:\n"
+        "1. [watchlist] User wants to watch Fight Club this weekend."
+    )
+
+    assert response.assistant_response == "You wanted to watch Fight Club this weekend."
+    assert response.retrieval_results == retrieval_results
+    assert response.retrieved_context == (
+        "Relevant memories:\n"
+        "1. [watchlist] User wants to watch Fight Club this weekend."
+    )
+    assert response.saved_memory_id is None
+    assert response.created_task_id is None
+    assert response.created_watchlist_item_id is None
+
+
+from backend.app.services.chat import ChatConversationNotFoundError
+
+
+class FakeConversationServiceMissingConversation(FakeConversationService):
+    def get_conversation(self, conversation_id: int, user_id: int | None = None):
+        return None
+
+
+def test_chat_service_rejects_missing_existing_conversation() -> None:
+    service = ChatService(
+        conversation_service=FakeConversationServiceMissingConversation(),
+        discovery_service=FakeDiscoveryService(discovery=make_greeting_discovery()),
+        memory_extraction_service=FakeMemoryExtractionService(),
+        memory_service=FakeMemoryService(),
+        retrieval_service=FakeRetrievalService(),
+        context_builder=FakeContextBuilder(),
+        response_generation_service=FakeResponseGenerationService(),
+    )
+
+    with pytest.raises(
+        ChatConversationNotFoundError,
+        match="Conversation not found: 999",
+    ):
+        service.handle_message(
+            request=ChatRequest(
+                message="Hello",
+                conversation_id=999,
+                user_id=1,
+            ),
+            current_datetime=datetime(2026, 6, 12, 10, 0, 0),
+        )

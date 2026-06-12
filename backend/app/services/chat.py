@@ -1,0 +1,363 @@
+from datetime import datetime
+from typing import Any
+
+from backend.app.schemas.chat import ChatRequest, ChatResponse
+from backend.app.schemas.discovery import DiscoveryResult
+from backend.app.schemas.memory_extraction import MemoryExtractionResult
+from backend.app.services.context_builder import ContextBuilder
+from backend.app.services.conversation import ConversationService
+from backend.app.services.discovery import DiscoveryService
+from backend.app.services.memory import MemoryService
+from backend.app.services.memory_extraction import MemoryExtractionService
+from backend.app.services.memory_indexing import MemoryIndexingService
+from backend.app.services.response_generation import ResponseGenerationService
+from backend.app.services.retrieval import RetrievalService
+from backend.app.services.task import TaskService
+from backend.app.services.watchlist import WatchlistService
+
+
+class ChatServiceError(Exception):
+    pass
+
+
+class ChatConversationNotFoundError(ChatServiceError):
+    pass
+
+
+class ChatService:
+    def __init__(
+        self,
+        conversation_service: ConversationService,
+        discovery_service: DiscoveryService,
+        memory_extraction_service: MemoryExtractionService,
+        memory_service: MemoryService,
+        retrieval_service: RetrievalService,
+        context_builder: ContextBuilder,
+        response_generation_service: ResponseGenerationService,
+        task_service: TaskService | None = None,
+        watchlist_service: WatchlistService | None = None,
+        memory_indexing_service: MemoryIndexingService | None = None,
+    ) -> None:
+        self.conversation_service = conversation_service
+        self.discovery_service = discovery_service
+        self.memory_extraction_service = memory_extraction_service
+        self.memory_service = memory_service
+        self.retrieval_service = retrieval_service
+        self.context_builder = context_builder
+        self.response_generation_service = response_generation_service
+        self.task_service = task_service
+        self.watchlist_service = watchlist_service
+        self.memory_indexing_service = memory_indexing_service
+
+    def handle_message(
+        self,
+        request: ChatRequest,
+        current_datetime: datetime,
+    ) -> ChatResponse:
+        conversation = self._get_or_create_conversation(request=request)
+
+        user_message = self.conversation_service.save_message(
+            conversation_id=conversation.id,
+            role="user",
+            content=request.message,
+            user_id=request.user_id,
+        )
+
+        discovery = self.discovery_service.discover(
+            user_message=request.message,
+            current_datetime=current_datetime,
+        )
+
+        extraction = self._extract_memory_if_needed(
+            user_message=request.message,
+            discovery=discovery,
+            current_datetime=current_datetime,
+        )
+
+        saved_memory_id = self._save_and_index_memory_if_needed(
+            extraction=extraction,
+            source_message_id=user_message.id,
+            user_id=request.user_id,
+        )
+
+        created_task_id = self._create_task_if_needed(
+            discovery=discovery,
+            extraction=extraction,
+            source_message_id=user_message.id,
+            source_memory_id=saved_memory_id,
+            user_id=request.user_id,
+        )
+
+        created_watchlist_item_id = self._create_watchlist_item_if_needed(
+            discovery=discovery,
+            extraction=extraction,
+            source_message_id=user_message.id,
+            source_memory_id=saved_memory_id,
+            user_id=request.user_id,
+        )
+
+        retrieval_results = []
+        retrieved_context = self.context_builder.build_memory_context([])
+
+        if discovery.requires_retrieval:
+            retrieval_results = self.retrieval_service.search_hybrid(
+                self._build_retrieval_query(
+                    user_message=request.message,
+                    user_id=request.user_id,
+                )
+            )
+            retrieved_context = self.context_builder.build_memory_context(
+                retrieval_results
+            )
+
+        assistant_response = self.response_generation_service.generate_response(
+            user_message=request.message,
+            retrieved_context=retrieved_context,
+            current_datetime=current_datetime,
+        )
+
+        assistant_message = self.conversation_service.save_message(
+            conversation_id=conversation.id,
+            role="assistant",
+            content=assistant_response,
+            user_id=request.user_id,
+            message_metadata={
+                "primary_intent": discovery.primary_intent,
+                "saved_memory_id": saved_memory_id,
+                "created_task_id": created_task_id,
+                "created_watchlist_item_id": created_watchlist_item_id,
+            },
+        )
+
+        return ChatResponse(
+            assistant_response=assistant_response,
+            conversation_id=conversation.id,
+            user_message_id=user_message.id,
+            assistant_message_id=assistant_message.id,
+            discovery=discovery,
+            saved_memory_id=saved_memory_id,
+            created_task_id=created_task_id,
+            created_watchlist_item_id=created_watchlist_item_id,
+            retrieval_results=retrieval_results,
+            retrieved_context=retrieved_context,
+        )
+
+    def _get_or_create_conversation(self, request: ChatRequest):
+        if request.conversation_id is None:
+            return self.conversation_service.create_conversation(
+                title=self._conversation_title_from_message(request.message),
+                user_id=request.user_id,
+            )
+
+        conversation = self.conversation_service.get_conversation(
+            conversation_id=request.conversation_id,
+            user_id=request.user_id,
+        )
+
+        if conversation is None:
+            raise ChatConversationNotFoundError(
+                f"Conversation not found: {request.conversation_id}"
+            )
+
+        return conversation
+
+    def _extract_memory_if_needed(
+        self,
+        user_message: str,
+        discovery: DiscoveryResult,
+        current_datetime: datetime,
+    ) -> MemoryExtractionResult | None:
+        if not discovery.should_store:
+            return None
+
+        return self.memory_extraction_service.extract(
+            user_message=user_message,
+            discovery_result=discovery,
+            current_datetime=current_datetime,
+        )
+
+    def _save_and_index_memory_if_needed(
+        self,
+        extraction: MemoryExtractionResult | None,
+        source_message_id: int,
+        user_id: int,
+    ) -> int | None:
+        if extraction is None:
+            return None
+
+        memory = self.memory_service.save_memory(
+            extraction=extraction,
+            source_message_id=source_message_id,
+            user_id=user_id,
+        )
+
+        if self.memory_indexing_service is not None:
+            self.memory_indexing_service.index_memory(memory)
+
+        return memory.id
+
+    def _create_task_if_needed(
+        self,
+        discovery: DiscoveryResult,
+        extraction: MemoryExtractionResult | None,
+        source_message_id: int,
+        source_memory_id: int | None,
+        user_id: int,
+    ) -> int | None:
+        if discovery.primary_intent != "create_task":
+            return None
+
+        if self.task_service is None:
+            return None
+
+        task = self.task_service.create_task(
+            title=self._task_title(extraction=extraction, fallback=discovery.reasoning),
+            description=extraction.summary if extraction else None,
+            priority=self._metadata_value(
+                extraction=extraction,
+                key="priority_hint",
+                default="medium",
+            ),
+            source_message_id=source_message_id,
+            source_memory_id=source_memory_id,
+            task_metadata=extraction.metadata if extraction else {},
+            user_id=user_id,
+        )
+
+        return task.id
+
+    def _create_watchlist_item_if_needed(
+        self,
+        discovery: DiscoveryResult,
+        extraction: MemoryExtractionResult | None,
+        source_message_id: int,
+        source_memory_id: int | None,
+        user_id: int,
+    ) -> int | None:
+        if discovery.primary_intent != "create_watchlist_item":
+            return None
+
+        if self.watchlist_service is None:
+            return None
+
+        item = self.watchlist_service.create_item(
+            title=self._watchlist_title(
+                extraction=extraction,
+                fallback=discovery.reasoning,
+            ),
+            item_type=self._metadata_value(
+                extraction=extraction,
+                key="item_type",
+                default="other",
+            ),
+            source_message_id=source_message_id,
+            source_memory_id=source_memory_id,
+            watchlist_metadata=extraction.metadata if extraction else {},
+            user_id=user_id,
+        )
+
+        return item.id
+
+    def _build_retrieval_query(
+        self,
+        user_message: str,
+        user_id: int,
+    ):
+        from backend.app.schemas.retrieval import RetrievalQuery
+
+        return RetrievalQuery(
+            query=user_message,
+            user_id=user_id,
+            limit=5,
+        )
+
+    def _conversation_title_from_message(self, message: str) -> str:
+        cleaned_message = message.strip()
+        return cleaned_message[:80]
+
+    def _task_title(
+        self,
+        extraction: MemoryExtractionResult | None,
+        fallback: str,
+    ) -> str:
+        if extraction is None:
+            return fallback or "New task"
+
+        title = self._metadata_value(extraction=extraction, key="title", default="")
+        if title:
+            return title
+
+        return self._summary_to_title(
+            summary=extraction.summary,
+            prefixes=[
+                "User needs to ",
+                "User has to ",
+                "User wants to ",
+                "User should ",
+            ],
+            fallback="New task",
+        )
+
+    def _watchlist_title(
+        self,
+        extraction: MemoryExtractionResult | None,
+        fallback: str,
+    ) -> str:
+        if extraction is None:
+            return fallback or "New watchlist item"
+
+        title = self._metadata_value(extraction=extraction, key="title", default="")
+        if title:
+            return title
+
+        for entity in extraction.entities:
+            if entity.type in {"movie", "book", "course", "article", "place", "object"}:
+                return entity.text
+
+        return self._summary_to_title(
+            summary=extraction.summary,
+            prefixes=[
+                "User wants to watch ",
+                "User wants to read ",
+                "User wants to view ",
+                "User wants to visit ",
+                "User wants to learn ",
+                "User wants to ",
+            ],
+            fallback="New watchlist item",
+        )
+
+    def _summary_to_title(
+        self,
+        summary: str,
+        prefixes: list[str],
+        fallback: str,
+    ) -> str:
+        title = summary.strip()
+
+        for prefix in prefixes:
+            if title.startswith(prefix):
+                title = title.removeprefix(prefix).strip()
+                break
+
+        title = title.rstrip(".")
+
+        return title or fallback
+
+    def _metadata_value(
+        self,
+        extraction: MemoryExtractionResult | None,
+        key: str,
+        default: str,
+    ) -> str:
+        if extraction is None:
+            return default
+
+        value: Any = extraction.metadata.get(key, default)
+
+        if value is None:
+            return default
+
+        cleaned_value = str(value).strip()
+
+        return cleaned_value or default
