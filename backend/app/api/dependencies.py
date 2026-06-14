@@ -1,0 +1,74 @@
+from functools import lru_cache
+
+from fastapi import Depends
+from sqlalchemy.orm import Session
+
+from backend.app.core.config import get_settings
+from backend.app.db.session import get_db
+from backend.app.services.chat import ChatService
+from backend.app.services.context_builder import ContextBuilder
+from backend.app.services.conversation import ConversationService
+from backend.app.services.discovery import DiscoveryService
+from backend.app.services.embedding import EmbeddingService
+from backend.app.services.llm.provider import OpenAICompatibleLLMProvider
+from backend.app.services.memory import MemoryService
+from backend.app.services.memory_extraction import MemoryExtractionService
+from backend.app.services.memory_indexing import MemoryIndexingService
+from backend.app.services.response_generation import ResponseGenerationService
+from backend.app.services.retrieval import RetrievalService
+from backend.app.services.task import TaskService
+from backend.app.services.vector_store import VectorStoreService
+from backend.app.services.watchlist import WatchlistService
+
+
+@lru_cache
+def get_embedding_service() -> EmbeddingService:
+    return EmbeddingService()
+
+
+@lru_cache
+def get_vector_store_service() -> VectorStoreService:
+    return VectorStoreService()
+
+
+def get_llm_provider() -> OpenAICompatibleLLMProvider:
+    return OpenAICompatibleLLMProvider(settings=get_settings())
+
+
+def get_chat_service(
+    db: Session = Depends(get_db),
+    embedding_service: EmbeddingService = Depends(get_embedding_service),
+    vector_store_service: VectorStoreService = Depends(get_vector_store_service),
+) -> ChatService:
+    llm_provider = get_llm_provider()
+
+    conversation_service = ConversationService(db=db)
+    discovery_service = DiscoveryService(llm_provider=llm_provider)
+    memory_extraction_service = MemoryExtractionService(llm_provider=llm_provider)
+    memory_service = MemoryService(db=db)
+
+    memory_indexing_service = MemoryIndexingService(
+        embedding_service=embedding_service,
+        vector_store_service=vector_store_service,
+    )
+
+    retrieval_service = RetrievalService(
+        db=db,
+        embedding_service=embedding_service,
+        vector_store_service=vector_store_service,
+    )
+
+    return ChatService(
+        conversation_service=conversation_service,
+        discovery_service=discovery_service,
+        memory_extraction_service=memory_extraction_service,
+        memory_service=memory_service,
+        retrieval_service=retrieval_service,
+        context_builder=ContextBuilder(),
+        response_generation_service=ResponseGenerationService(
+            llm_provider=llm_provider
+        ),
+        task_service=TaskService(db=db),
+        watchlist_service=WatchlistService(db=db),
+        memory_indexing_service=memory_indexing_service,
+    )
