@@ -1,11 +1,13 @@
 from fastapi import FastAPI
 
 from backend.app.api.routes.chat import router as chat_router
+from backend.app.api.routes.tasks import router as tasks_router
 
 
 app = FastAPI(title="Memora API", version="0.1.0")
 
 app.include_router(chat_router)
+app.include_router(tasks_router)
 
 
 @app.get("/health")
