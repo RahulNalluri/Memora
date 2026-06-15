@@ -175,3 +175,121 @@ def test_save_memory_rejects_unsafe_memory(db_session) -> None:
         memory_service.save_memory(
             extraction=make_unsafe_extraction(),
         )
+        
+def test_list_memories_returns_active_memories_newest_first(db_session) -> None:
+    memory_service = MemoryService(db=db_session)
+
+    first = memory_service.save_memory(
+        extraction=MemoryExtractionResult(
+            raw_input="I prefer short explanations.",
+            summary="User prefers short explanations.",
+            intent="preference_update",
+            memory_type="preference",
+            importance_score=5,
+            confidence_score=0.9,
+            entities=[],
+            keywords=["short", "explanations"],
+            metadata={},
+        )
+    )
+    second = memory_service.save_memory(
+        extraction=make_watchlist_extraction()
+    )
+
+    memories = memory_service.list_memories()
+
+    assert [memory.id for memory in memories] == [second.id, first.id]
+
+
+def test_list_memories_filters_by_memory_type(db_session) -> None:
+    memory_service = MemoryService(db=db_session)
+
+    memory_service.save_memory(
+        extraction=MemoryExtractionResult(
+            raw_input="I prefer short explanations.",
+            summary="User prefers short explanations.",
+            intent="preference_update",
+            memory_type="preference",
+            importance_score=5,
+            confidence_score=0.9,
+            entities=[],
+            keywords=["short", "explanations"],
+            metadata={},
+        )
+    )
+    watchlist_memory = memory_service.save_memory(
+        extraction=make_watchlist_extraction()
+    )
+
+    memories = memory_service.list_memories(memory_type=" WATCHLIST ")
+
+    assert [memory.id for memory in memories] == [watchlist_memory.id]
+
+
+def test_list_memories_excludes_inactive_memories(db_session) -> None:
+    memory_service = MemoryService(db=db_session)
+
+    active_memory = memory_service.save_memory(
+        extraction=make_watchlist_extraction()
+    )
+    inactive_memory = memory_service.save_memory(
+        extraction=MemoryExtractionResult(
+            raw_input="I prefer short explanations.",
+            summary="User prefers short explanations.",
+            intent="preference_update",
+            memory_type="preference",
+            importance_score=5,
+            confidence_score=0.9,
+            entities=[],
+            keywords=["short", "explanations"],
+            metadata={},
+        )
+    )
+
+    inactive_memory.is_active = False
+    db_session.commit()
+
+    memories = memory_service.list_memories()
+
+    assert [memory.id for memory in memories] == [active_memory.id]
+
+
+def test_list_memories_respects_limit(db_session) -> None:
+    memory_service = MemoryService(db=db_session)
+
+    first = memory_service.save_memory(
+        extraction=MemoryExtractionResult(
+            raw_input="I prefer short explanations.",
+            summary="User prefers short explanations.",
+            intent="preference_update",
+            memory_type="preference",
+            importance_score=5,
+            confidence_score=0.9,
+            entities=[],
+            keywords=["short", "explanations"],
+            metadata={},
+        )
+    )
+    second = memory_service.save_memory(
+        extraction=make_watchlist_extraction()
+    )
+
+    memories = memory_service.list_memories(limit=1)
+
+    assert len(memories) == 1
+    assert memories[0].id == second.id
+    assert first.id not in [memory.id for memory in memories]
+
+
+def test_list_memories_normalizes_bad_limits(db_session) -> None:
+    memory_service = MemoryService(db=db_session)
+
+    memory = memory_service.save_memory(
+        extraction=make_watchlist_extraction()
+    )
+
+    zero_limit_memories = memory_service.list_memories(limit=0)
+    huge_limit_memories = memory_service.list_memories(limit=1000)
+
+    assert [item.id for item in zero_limit_memories] == [memory.id]
+    assert [item.id for item in huge_limit_memories] == [memory.id]

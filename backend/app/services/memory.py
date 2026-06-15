@@ -102,6 +102,30 @@ class MemoryService:
             .first()
         )
 
+    def list_memories(
+        self,
+        user_id: int | None = None,
+        memory_type: str | None = None,
+        limit: int = 20,
+    ) -> list[Memory]:
+        resolved_user_id = user_id or self.settings.default_user_id
+        normalized_limit = self._normalize_limit(limit)
+        normalized_memory_type = self._normalize_optional_text(memory_type)
+
+        query = self.db.query(Memory).filter(
+            Memory.user_id == resolved_user_id,
+            Memory.is_active.is_(True),
+        )
+
+        if normalized_memory_type is not None:
+            query = query.filter(Memory.memory_type == normalized_memory_type)
+
+        return (
+            query.order_by(Memory.created_at.desc(), Memory.id.desc())
+            .limit(normalized_limit)
+            .all()
+        )
+
     def _ensure_source_message_exists(
         self,
         source_message_id: int,
@@ -148,3 +172,17 @@ class MemoryService:
             unique_entities.append(entity)
 
         return unique_entities
+
+    def _normalize_limit(self, limit: int) -> int:
+        if limit <= 0:
+            return 20
+
+        return min(limit, 100)
+
+    def _normalize_optional_text(self, value: str | None) -> str | None:
+        if value is None:
+            return None
+
+        normalized = value.strip().lower()
+
+        return normalized or None
