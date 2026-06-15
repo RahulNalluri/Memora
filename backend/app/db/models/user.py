@@ -27,3 +27,4 @@ class User(Base):
     memories = relationship("Memory", back_populates="user")
     tasks = relationship("Task", back_populates="user")
     watchlist_items = relationship("WatchlistItem", back_populates="user")
+    reminders = relationship("Reminder", back_populates="user")
