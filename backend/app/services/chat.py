@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from backend.app.schemas.chat import ChatRequest, ChatResponse
@@ -10,6 +10,7 @@ from backend.app.services.discovery import DiscoveryService
 from backend.app.services.memory import MemoryService
 from backend.app.services.memory_extraction import MemoryExtractionService
 from backend.app.services.memory_indexing import MemoryIndexingService
+from backend.app.services.reminder import ReminderService
 from backend.app.services.response_generation import ResponseGenerationService
 from backend.app.services.retrieval import RetrievalService
 from backend.app.services.task import TaskService
@@ -36,6 +37,7 @@ class ChatService:
         response_generation_service: ResponseGenerationService,
         task_service: TaskService | None = None,
         watchlist_service: WatchlistService | None = None,
+        reminder_service: ReminderService | None = None,
         memory_indexing_service: MemoryIndexingService | None = None,
     ) -> None:
         self.conversation_service = conversation_service
@@ -47,6 +49,7 @@ class ChatService:
         self.response_generation_service = response_generation_service
         self.task_service = task_service
         self.watchlist_service = watchlist_service
+        self.reminder_service = reminder_service
         self.memory_indexing_service = memory_indexing_service
 
     def handle_message(
@@ -96,6 +99,14 @@ class ChatService:
             user_id=request.user_id,
         )
 
+        created_reminder_id = self._create_reminder_if_needed(
+            discovery=discovery,
+            extraction=extraction,
+            source_message_id=user_message.id,
+            source_memory_id=saved_memory_id,
+            user_id=request.user_id,
+        )
+
         retrieval_results = []
         retrieved_context = self.context_builder.build_memory_context([])
 
@@ -126,6 +137,7 @@ class ChatService:
                 "saved_memory_id": saved_memory_id,
                 "created_task_id": created_task_id,
                 "created_watchlist_item_id": created_watchlist_item_id,
+                "created_reminder_id": created_reminder_id,
             },
         )
 
@@ -138,6 +150,7 @@ class ChatService:
             saved_memory_id=saved_memory_id,
             created_task_id=created_task_id,
             created_watchlist_item_id=created_watchlist_item_id,
+            created_reminder_id=created_reminder_id,
             retrieval_results=retrieval_results,
             retrieved_context=retrieved_context,
         )
@@ -258,6 +271,79 @@ class ChatService:
 
         return item.id
 
+    def _create_reminder_if_needed(
+        self,
+        discovery: DiscoveryResult,
+        extraction: MemoryExtractionResult | None,
+        source_message_id: int,
+        source_memory_id: int | None,
+        user_id: int,
+    ) -> int | None:
+        if discovery.primary_intent != "create_reminder":
+            return None
+
+        if self.reminder_service is None:
+            return None
+
+        due_at = self._reminder_due_at(extraction=extraction)
+        if due_at is None:
+            return None
+
+        reminder = self.reminder_service.create_reminder(
+            title=self._reminder_title(
+                extraction=extraction,
+                fallback=discovery.reasoning,
+            ),
+            note=extraction.summary if extraction else None,
+            due_at=due_at,
+            priority=self._metadata_value(
+                extraction=extraction,
+                key="priority_hint",
+                default="medium",
+            ),
+            source_message_id=source_message_id,
+            source_memory_id=source_memory_id,
+            reminder_metadata=extraction.metadata if extraction else {},
+            user_id=user_id,
+        )
+
+        return reminder.id
+
+    def _reminder_due_at(
+        self,
+        extraction: MemoryExtractionResult | None,
+    ) -> datetime | None:
+        if extraction is None:
+            return None
+
+        for key in ("due_at", "reminder_due_at", "normalized_due_at"):
+            value = extraction.metadata.get(key)
+
+            if isinstance(value, datetime):
+                return self._normalize_datetime(value)
+
+            if isinstance(value, str):
+                cleaned_value = value.strip()
+                if not cleaned_value:
+                    continue
+
+                try:
+                    parsed_value = datetime.fromisoformat(
+                        cleaned_value.replace("Z", "+00:00")
+                    )
+                except ValueError:
+                    continue
+
+                return self._normalize_datetime(parsed_value)
+
+        return None
+
+    def _normalize_datetime(self, value: datetime) -> datetime:
+        if value.tzinfo is None:
+            return value
+
+        return value.astimezone(UTC).replace(tzinfo=None)
+
     def _build_retrieval_query(
         self,
         user_message: str,
@@ -325,6 +411,31 @@ class ChatService:
                 "User wants to ",
             ],
             fallback="New watchlist item",
+        )
+
+    def _reminder_title(
+        self,
+        extraction: MemoryExtractionResult | None,
+        fallback: str,
+    ) -> str:
+        if extraction is None:
+            return fallback or "New reminder"
+
+        title = self._metadata_value(extraction=extraction, key="title", default="")
+        if title:
+            return title
+
+        return self._summary_to_title(
+            summary=extraction.summary,
+            prefixes=[
+                "User wants a reminder to ",
+                "User wants to be reminded to ",
+                "User needs a reminder to ",
+                "User should be reminded to ",
+                "User wants to ",
+                "User needs to ",
+            ],
+            fallback="New reminder",
         )
 
     def _summary_to_title(

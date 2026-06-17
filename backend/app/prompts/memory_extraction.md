@@ -129,6 +129,17 @@ For a preference:
   "preference_category": "communication_style"
 }
 
+For a reminder:
+{
+  "title": "Watch Fight Club",
+  "due_text": "this weekend",
+  "due_at": "2026-06-20T18:00:00",
+  "priority_hint": "medium"
+}
+
+For reminders, always include due_at as an ISO datetime when the user gives a clear reminder date or time.
+If the date or time is unclear, include due_text but do not invent due_at.
+
 Safety rules:
 Do not extract or store:
 - passwords

@@ -35,6 +35,7 @@ class ChatResponse(BaseModel):
     saved_memory_id: int | None = None
     created_task_id: int | None = None
     created_watchlist_item_id: int | None = None
+    created_reminder_id: int | None = None
 
     retrieval_results: list[RetrievalResult] = Field(default_factory=list)
     retrieved_context: str | None = None

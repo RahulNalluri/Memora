@@ -167,6 +167,16 @@ If the user says they want to watch, read, view, visit, learn from, or consume s
 - requires_action should be true
 - should_store should usually be true
 
+Reminder rules:
+If the user asks to be reminded about something at a future date or time:
+- primary_intent should be create_reminder
+- memory_type should be reminder
+- action_type should be create_reminder
+- requires_action should be true
+- should_store should usually be true
+- importance_score should usually be 7 or higher
+- Extract the reminder subject and date/time terms as entities
+
 Retrieval rules:
 Set requires_retrieval to true when:
 - The user asks about previously stored information
