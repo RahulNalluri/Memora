@@ -93,6 +93,59 @@ def test_create_watchlist_item_gets_default_action() -> None:
     assert result.should_store is True
 
 
+def test_create_reminder_gets_default_action() -> None:
+    result = DiscoveryResult(
+        primary_intent="create_reminder",
+        memory_candidate=True,
+        memory_type="reminder",
+        importance_score=8,
+        should_store=True,
+        entities=["Fight Club", "tomorrow evening"],
+        keywords=["reminder", "fight club"],
+        reasoning="User wants to create a reminder.",
+    )
+
+    assert result.requires_action is True
+    assert result.action_type == "create_reminder"
+    assert result.should_store is True
+
+
+def test_discovery_entities_accept_llm_object_format() -> None:
+    result = DiscoveryResult(
+        primary_intent="create_reminder",
+        memory_candidate=True,
+        memory_type="reminder",
+        importance_score=8,
+        should_store=True,
+        entities=[
+            {"entity_type": "movie", "value": "Fight Club"},
+            {"entity_type": "time", "value": "tomorrow evening"},
+        ],
+        keywords=["reminder", "fight club"],
+        reasoning="User wants to create a reminder.",
+    )
+
+    assert result.entities == ["Fight Club", "tomorrow evening"]
+    assert result.requires_action is True
+    assert result.action_type == "create_reminder"
+
+
+def test_empty_entities_and_keywords_are_removed() -> None:
+    result = DiscoveryResult(
+        primary_intent="save_memory",
+        memory_candidate=True,
+        memory_type="preference",
+        importance_score=5,
+        should_store=True,
+        entities=[" Python ", "", "Python"],
+        keywords=[" python ", "", "python", "learning"],
+        reasoning="User shared a useful preference.",
+    )
+
+    assert result.entities == ["Python"]
+    assert result.keywords == ["python", "learning"]
+
+
 def test_ask_memory_requires_retrieval() -> None:
     result = DiscoveryResult(
         primary_intent="ask_memory",

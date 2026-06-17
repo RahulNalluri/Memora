@@ -1,4 +1,3 @@
-import json
 from datetime import datetime
 
 from pydantic import ValidationError
@@ -6,7 +5,12 @@ from pydantic import ValidationError
 from backend.app.prompts.loader import render_prompt
 from backend.app.schemas.discovery import DiscoveryResult
 from backend.app.schemas.memory_extraction import MemoryExtractionResult
-from backend.app.services.llm.provider import LLMMessage, LLMRequest, OpenAICompatibleLLMProvider
+from backend.app.services.llm.json_parser import LLMJSONParseError, parse_llm_json_object
+from backend.app.services.llm.provider import (
+    LLMMessage,
+    LLMRequest,
+    OpenAICompatibleLLMProvider,
+)
 
 
 class MemoryExtractionServiceError(Exception):
@@ -52,10 +56,10 @@ class MemoryExtractionService:
         )
 
         try:
-            payload = json.loads(response.content)
-        except json.JSONDecodeError as error:
+            payload = parse_llm_json_object(response.content)
+        except LLMJSONParseError as error:
             raise MemoryExtractionJSONError(
-                "LLM returned invalid memory extraction JSON"
+                f"LLM returned invalid memory extraction JSON: {error}"
             ) from error
 
         try:

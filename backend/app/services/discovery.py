@@ -1,11 +1,15 @@
-import json
 from datetime import datetime
 
 from pydantic import ValidationError
 
 from backend.app.prompts.loader import render_discovery_prompt
 from backend.app.schemas.discovery import DiscoveryResult
-from backend.app.services.llm.provider import LLMMessage, LLMRequest, OpenAICompatibleLLMProvider
+from backend.app.services.llm.json_parser import LLMJSONParseError, parse_llm_json_object
+from backend.app.services.llm.provider import (
+    LLMMessage,
+    LLMRequest,
+    OpenAICompatibleLLMProvider,
+)
 
 
 class DiscoveryServiceError(Exception):
@@ -44,9 +48,9 @@ class DiscoveryService:
         )
 
         try:
-            payload = json.loads(response.content)
-        except json.JSONDecodeError as error:
-            raise DiscoveryJSONError("LLM returned invalid JSON") from error
+            payload = parse_llm_json_object(response.content)
+        except LLMJSONParseError as error:
+            raise DiscoveryJSONError(f"LLM returned invalid JSON: {error}") from error
 
         try:
             return DiscoveryResult(**payload)

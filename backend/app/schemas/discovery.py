@@ -1,4 +1,5 @@
 from enum import StrEnum
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -171,31 +172,24 @@ RETRIEVAL_INTENT_TARGETS = {
 DEFAULT_ACTION_BY_INTENT = {
     PrimaryIntent.SAVE_MEMORY: ActionType.CREATE_MEMORY,
     PrimaryIntent.ASK_MEMORY: ActionType.SEARCH_MEMORY,
-
     PrimaryIntent.CREATE_TASK: ActionType.CREATE_TASK,
     PrimaryIntent.UPDATE_TASK: ActionType.UPDATE_TASK,
     PrimaryIntent.LIST_TASKS: ActionType.LIST_TASKS,
-
     PrimaryIntent.CREATE_WATCHLIST_ITEM: ActionType.CREATE_WATCHLIST_ITEM,
     PrimaryIntent.UPDATE_WATCHLIST_ITEM: ActionType.UPDATE_WATCHLIST_ITEM,
     PrimaryIntent.LIST_WATCHLIST_ITEMS: ActionType.LIST_WATCHLIST_ITEMS,
-
     PrimaryIntent.CREATE_REMINDER: ActionType.CREATE_REMINDER,
     PrimaryIntent.UPDATE_REMINDER: ActionType.UPDATE_REMINDER,
     PrimaryIntent.LIST_REMINDERS: ActionType.LIST_REMINDERS,
-
     PrimaryIntent.CREATE_HABIT: ActionType.CREATE_HABIT,
     PrimaryIntent.UPDATE_HABIT: ActionType.UPDATE_HABIT,
     PrimaryIntent.LOG_HABIT: ActionType.LOG_HABIT,
     PrimaryIntent.LIST_HABITS: ActionType.LIST_HABITS,
-
     PrimaryIntent.CREATE_BIRTHDAY: ActionType.CREATE_BIRTHDAY,
     PrimaryIntent.CREATE_CONTACT: ActionType.CREATE_CONTACT,
-
     PrimaryIntent.DOCUMENT_QUESTION: ActionType.SEARCH_DOCUMENTS,
     PrimaryIntent.EMAIL_QUESTION: ActionType.SEARCH_EMAILS,
     PrimaryIntent.DAILY_BRIEFING: ActionType.GENERATE_DAILY_BRIEFING,
-
     PrimaryIntent.GENERAL_QUESTION: ActionType.ANSWER_QUESTION,
 }
 
@@ -228,6 +222,36 @@ class DiscoveryResult(BaseModel):
 
     reasoning: str = Field(default="", max_length=500)
 
+    @field_validator("entities", mode="before")
+    @classmethod
+    def normalize_entities(cls, values: Any) -> list[str]:
+        if values is None:
+            return []
+
+        if not isinstance(values, list):
+            return values
+
+        normalized_entities = []
+
+        for value in values:
+            if isinstance(value, str):
+                cleaned_value = value.strip()
+            elif isinstance(value, dict):
+                raw_value = (
+                    value.get("value")
+                    or value.get("text")
+                    or value.get("normalized_value")
+                    or value.get("name")
+                )
+                cleaned_value = str(raw_value).strip() if raw_value is not None else ""
+            else:
+                cleaned_value = str(value).strip()
+
+            if cleaned_value:
+                normalized_entities.append(cleaned_value)
+
+        return normalized_entities
+
     @field_validator(
         "secondary_intents",
         "retrieval_targets",
@@ -237,7 +261,19 @@ class DiscoveryResult(BaseModel):
     )
     @classmethod
     def deduplicate_lists(cls, values: list) -> list:
-        return list(dict.fromkeys(values))
+        normalized_values = []
+
+        for value in values:
+            if isinstance(value, str):
+                value = value.strip()
+
+                if not value:
+                    continue
+
+            if value not in normalized_values:
+                normalized_values.append(value)
+
+        return normalized_values
 
     @model_validator(mode="after")
     def enforce_discovery_contract(self) -> "DiscoveryResult":
