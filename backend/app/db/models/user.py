@@ -28,3 +28,4 @@ class User(Base):
     tasks = relationship("Task", back_populates="user")
     watchlist_items = relationship("WatchlistItem", back_populates="user")
     reminders = relationship("Reminder", back_populates="user")
+    notifications = relationship("Notification", back_populates="user")
