@@ -14,6 +14,7 @@ from backend.app.services.llm.provider import OpenAICompatibleLLMProvider
 from backend.app.services.memory import MemoryService
 from backend.app.services.memory_extraction import MemoryExtractionService
 from backend.app.services.memory_indexing import MemoryIndexingService
+from backend.app.services.notification import NotificationService
 from backend.app.services.reminder import ReminderService
 from backend.app.services.response_generation import ResponseGenerationService
 from backend.app.services.retrieval import RetrievalService
@@ -72,5 +73,6 @@ def get_chat_service(
         task_service=TaskService(db=db),
         watchlist_service=WatchlistService(db=db),
         reminder_service=ReminderService(db=db),
+        notification_service=NotificationService(db=db),
         memory_indexing_service=memory_indexing_service,
     )

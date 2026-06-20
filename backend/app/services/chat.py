@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from backend.app.schemas.chat import ChatRequest, ChatResponse
@@ -10,6 +10,7 @@ from backend.app.services.discovery import DiscoveryService
 from backend.app.services.memory import MemoryService
 from backend.app.services.memory_extraction import MemoryExtractionService
 from backend.app.services.memory_indexing import MemoryIndexingService
+from backend.app.services.notification import NotificationService
 from backend.app.services.reminder import ReminderService
 from backend.app.services.response_generation import ResponseGenerationService
 from backend.app.services.retrieval import RetrievalService
@@ -38,6 +39,7 @@ class ChatService:
         task_service: TaskService | None = None,
         watchlist_service: WatchlistService | None = None,
         reminder_service: ReminderService | None = None,
+        notification_service: NotificationService | None = None,
         memory_indexing_service: MemoryIndexingService | None = None,
     ) -> None:
         self.conversation_service = conversation_service
@@ -50,6 +52,7 @@ class ChatService:
         self.task_service = task_service
         self.watchlist_service = watchlist_service
         self.reminder_service = reminder_service
+        self.notification_service = notification_service
         self.memory_indexing_service = memory_indexing_service
 
     def handle_message(
@@ -99,12 +102,14 @@ class ChatService:
             user_id=request.user_id,
         )
 
-        created_reminder_id = self._create_reminder_if_needed(
-            discovery=discovery,
-            extraction=extraction,
-            source_message_id=user_message.id,
-            source_memory_id=saved_memory_id,
-            user_id=request.user_id,
+        created_reminder_id, created_notification_id = (
+            self._create_reminder_and_notification_if_needed(
+                discovery=discovery,
+                extraction=extraction,
+                source_message_id=user_message.id,
+                source_memory_id=saved_memory_id,
+                user_id=request.user_id,
+            )
         )
 
         retrieval_results = []
@@ -138,6 +143,7 @@ class ChatService:
                 "created_task_id": created_task_id,
                 "created_watchlist_item_id": created_watchlist_item_id,
                 "created_reminder_id": created_reminder_id,
+                "created_notification_id": created_notification_id,
             },
         )
 
@@ -151,6 +157,7 @@ class ChatService:
             created_task_id=created_task_id,
             created_watchlist_item_id=created_watchlist_item_id,
             created_reminder_id=created_reminder_id,
+            created_notification_id=created_notification_id,
             retrieval_results=retrieval_results,
             retrieved_context=retrieved_context,
         )
@@ -271,43 +278,93 @@ class ChatService:
 
         return item.id
 
-    def _create_reminder_if_needed(
+    def _create_reminder_and_notification_if_needed(
         self,
         discovery: DiscoveryResult,
         extraction: MemoryExtractionResult | None,
         source_message_id: int,
         source_memory_id: int | None,
         user_id: int,
-    ) -> int | None:
+    ) -> tuple[int | None, int | None]:
         if discovery.primary_intent != "create_reminder":
-            return None
+            return None, None
 
         if self.reminder_service is None:
-            return None
+            return None, None
 
         due_at = self._reminder_due_at(extraction=extraction)
         if due_at is None:
-            return None
+            return None, None
+
+        reminder_title = self._reminder_title(
+            extraction=extraction,
+            fallback=discovery.reasoning,
+        )
+        reminder_note = extraction.summary if extraction else None
+        reminder_priority = self._metadata_value(
+            extraction=extraction,
+            key="priority_hint",
+            default="medium",
+        )
+        reminder_metadata = extraction.metadata if extraction else {}
 
         reminder = self.reminder_service.create_reminder(
-            title=self._reminder_title(
-                extraction=extraction,
-                fallback=discovery.reasoning,
-            ),
-            note=extraction.summary if extraction else None,
+            title=reminder_title,
+            note=reminder_note,
             due_at=due_at,
-            priority=self._metadata_value(
-                extraction=extraction,
-                key="priority_hint",
-                default="medium",
-            ),
+            priority=reminder_priority,
             source_message_id=source_message_id,
             source_memory_id=source_memory_id,
-            reminder_metadata=extraction.metadata if extraction else {},
+            reminder_metadata=reminder_metadata,
             user_id=user_id,
         )
 
-        return reminder.id
+        notification_id = self._create_notification_for_reminder(
+            reminder_id=reminder.id,
+            reminder_title=reminder.title,
+            reminder_due_at=reminder.due_at,
+            reminder_priority=reminder.priority,
+            source_message_id=source_message_id,
+            source_memory_id=source_memory_id,
+            extraction=extraction,
+            user_id=user_id,
+        )
+
+        return reminder.id, notification_id
+
+    def _create_notification_for_reminder(
+        self,
+        reminder_id: int,
+        reminder_title: str,
+        reminder_due_at: datetime,
+        reminder_priority: str,
+        source_message_id: int,
+        source_memory_id: int | None,
+        extraction: MemoryExtractionResult | None,
+        user_id: int,
+    ) -> int | None:
+        if self.notification_service is None:
+            return None
+
+        notification = self.notification_service.create_notification(
+            title=reminder_title,
+            message=extraction.summary if extraction else f"Reminder: {reminder_title}",
+            notification_type="reminder",
+            notification_channel="in_app",
+            priority=reminder_priority,
+            scheduled_for=reminder_due_at,
+            expires_at=reminder_due_at + timedelta(days=1),
+            source_message_id=source_message_id,
+            source_reminder_id=reminder_id,
+            source_memory_id=source_memory_id,
+            notification_metadata={
+                "source": "chat_reminder",
+                "reminder_due_at": reminder_due_at.isoformat(),
+            },
+            user_id=user_id,
+        )
+
+        return notification.id
 
     def _reminder_due_at(
         self,

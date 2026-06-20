@@ -183,6 +183,7 @@ def test_chat_service_handles_basic_greeting_flow() -> None:
     assert response.created_task_id is None
     assert response.created_watchlist_item_id is None
     assert response.created_reminder_id is None
+    assert response.created_notification_id is None
     assert response.retrieval_results == []
     assert response.retrieved_context == "No relevant memories were found."
 
@@ -211,6 +212,7 @@ def test_chat_service_handles_basic_greeting_flow() -> None:
         "created_task_id": None,
         "created_watchlist_item_id": None,
         "created_reminder_id": None,
+        "created_notification_id": None,
     }
 
     assert parts["discovery_service"].last_user_message == "Hello"
@@ -329,6 +331,7 @@ def test_chat_service_saves_and_indexes_memory_when_discovery_allows_storage() -
     assert response.created_task_id is None
     assert response.created_watchlist_item_id is None
     assert response.created_reminder_id is None
+    assert response.created_notification_id is None
 
     assert extraction_service.last_user_message == "I prefer short answers."
     assert extraction_service.last_discovery_result.primary_intent == "preference_update"
@@ -344,6 +347,7 @@ def test_chat_service_saves_and_indexes_memory_when_discovery_allows_storage() -
     assert assistant_metadata["saved_memory_id"] == 20
     assert assistant_metadata["primary_intent"] == "preference_update"
     assert assistant_metadata["created_reminder_id"] is None
+    assert assistant_metadata["created_notification_id"] is None
 
 
 class FakeTask:
@@ -457,6 +461,7 @@ def test_chat_service_creates_task_when_discovery_intent_is_create_task() -> Non
     assert response.created_task_id == 30
     assert response.created_watchlist_item_id is None
     assert response.created_reminder_id is None
+    assert response.created_notification_id is None
 
     assert task_service.last_title == "Submit assignment"
     assert task_service.last_description == "User needs to submit an assignment tomorrow."
@@ -474,6 +479,7 @@ def test_chat_service_creates_task_when_discovery_intent_is_create_task() -> Non
     assert assistant_metadata["created_task_id"] == 30
     assert assistant_metadata["saved_memory_id"] == 20
     assert assistant_metadata["created_reminder_id"] is None
+    assert assistant_metadata["created_notification_id"] is None
 
 
 class FakeWatchlistItem:
@@ -593,6 +599,7 @@ def test_chat_service_creates_watchlist_item_when_discovery_intent_is_create_wat
     assert response.created_task_id is None
     assert response.created_watchlist_item_id == 40
     assert response.created_reminder_id is None
+    assert response.created_notification_id is None
 
     assert watchlist_service.last_title == "Fight Club"
     assert watchlist_service.last_item_type == "movie"
@@ -608,11 +615,21 @@ def test_chat_service_creates_watchlist_item_when_discovery_intent_is_create_wat
     assert assistant_metadata["created_watchlist_item_id"] == 40
     assert assistant_metadata["saved_memory_id"] == 20
     assert assistant_metadata["created_reminder_id"] is None
+    assert assistant_metadata["created_notification_id"] is None
 
 
 class FakeReminder:
-    def __init__(self, reminder_id: int) -> None:
+    def __init__(
+        self,
+        reminder_id: int,
+        title: str,
+        due_at: datetime,
+        priority: str,
+    ) -> None:
         self.id = reminder_id
+        self.title = title
+        self.due_at = due_at
+        self.priority = priority
 
 
 class FakeReminderService:
@@ -645,7 +662,66 @@ class FakeReminderService:
         self.last_source_memory_id = source_memory_id
         self.last_reminder_metadata = reminder_metadata
         self.last_user_id = user_id
-        return FakeReminder(reminder_id=50)
+        return FakeReminder(
+            reminder_id=50,
+            title=title,
+            due_at=due_at,
+            priority=priority,
+        )
+
+
+class FakeNotification:
+    def __init__(self, notification_id: int) -> None:
+        self.id = notification_id
+
+
+class FakeNotificationService:
+    def __init__(self) -> None:
+        self.last_title = None
+        self.last_message = None
+        self.last_notification_type = None
+        self.last_notification_channel = None
+        self.last_priority = None
+        self.last_scheduled_for = None
+        self.last_expires_at = None
+        self.last_source_message_id = None
+        self.last_source_reminder_id = None
+        self.last_source_memory_id = None
+        self.last_notification_metadata = None
+        self.last_user_id = None
+
+    def create_notification(
+        self,
+        title,
+        message,
+        notification_type,
+        notification_channel="in_app",
+        priority="medium",
+        scheduled_for=None,
+        expires_at=None,
+        recipient=None,
+        source_message_id=None,
+        source_reminder_id=None,
+        source_task_id=None,
+        source_habit_id=None,
+        source_birthday_id=None,
+        source_memory_id=None,
+        notification_metadata=None,
+        user_id=None,
+    ):
+        self.last_title = title
+        self.last_message = message
+        self.last_notification_type = notification_type
+        self.last_notification_channel = notification_channel
+        self.last_priority = priority
+        self.last_scheduled_for = scheduled_for
+        self.last_expires_at = expires_at
+        self.last_source_message_id = source_message_id
+        self.last_source_reminder_id = source_reminder_id
+        self.last_source_memory_id = source_memory_id
+        self.last_notification_metadata = notification_metadata
+        self.last_user_id = user_id
+        return FakeNotification(notification_id=60)
 
 
 def make_reminder_discovery() -> DiscoveryResult:
@@ -690,7 +766,7 @@ def make_reminder_extraction(current_datetime: datetime) -> MemoryExtractionResu
     )
 
 
-def test_chat_service_creates_reminder_when_discovery_intent_is_create_reminder() -> None:
+def test_chat_service_creates_reminder_and_notification_when_discovery_intent_is_create_reminder() -> None:
     current_datetime = datetime(2026, 6, 17, 10, 0, 0)
 
     conversation_service = FakeConversationService()
@@ -701,6 +777,7 @@ def test_chat_service_creates_reminder_when_discovery_intent_is_create_reminder(
     memory_service = FakeMemoryServiceWithSave()
     memory_indexing_service = FakeMemoryIndexingService()
     reminder_service = FakeReminderService()
+    notification_service = FakeNotificationService()
 
     service = ChatService(
         conversation_service=conversation_service,
@@ -711,6 +788,7 @@ def test_chat_service_creates_reminder_when_discovery_intent_is_create_reminder(
         context_builder=FakeContextBuilder(),
         response_generation_service=FakeResponseGenerationService(),
         reminder_service=reminder_service,
+        notification_service=notification_service,
         memory_indexing_service=memory_indexing_service,
     )
 
@@ -728,6 +806,7 @@ def test_chat_service_creates_reminder_when_discovery_intent_is_create_reminder(
     assert response.created_task_id is None
     assert response.created_watchlist_item_id is None
     assert response.created_reminder_id == 50
+    assert response.created_notification_id == 60
 
     assert reminder_service.last_title == "Watch Fight Club"
     assert reminder_service.last_note == (
@@ -745,8 +824,27 @@ def test_chat_service_creates_reminder_when_discovery_intent_is_create_reminder(
     }
     assert reminder_service.last_user_id == 1
 
+    assert notification_service.last_title == "Watch Fight Club"
+    assert notification_service.last_message == (
+        "User wants a reminder to watch Fight Club tomorrow evening."
+    )
+    assert notification_service.last_notification_type == "reminder"
+    assert notification_service.last_notification_channel == "in_app"
+    assert notification_service.last_priority == "medium"
+    assert notification_service.last_scheduled_for == expected_due_at
+    assert notification_service.last_expires_at == expected_due_at + timedelta(days=1)
+    assert notification_service.last_source_message_id == 10
+    assert notification_service.last_source_reminder_id == 50
+    assert notification_service.last_source_memory_id == 20
+    assert notification_service.last_notification_metadata == {
+        "source": "chat_reminder",
+        "reminder_due_at": expected_due_at.isoformat(),
+    }
+    assert notification_service.last_user_id == 1
+
     assistant_metadata = conversation_service.saved_messages[1]["message_metadata"]
     assert assistant_metadata["created_reminder_id"] == 50
+    assert assistant_metadata["created_notification_id"] == 60
     assert assistant_metadata["saved_memory_id"] == 20
 
 
@@ -867,6 +965,7 @@ def test_chat_service_retrieves_context_and_generates_memory_based_response() ->
     assert response.created_task_id is None
     assert response.created_watchlist_item_id is None
     assert response.created_reminder_id is None
+    assert response.created_notification_id is None
 
 
 class FakeConversationServiceMissingConversation(FakeConversationService):

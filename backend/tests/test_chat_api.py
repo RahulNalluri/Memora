@@ -41,6 +41,7 @@ class FakeChatService:
             saved_memory_id=None,
             created_task_id=None,
             created_watchlist_item_id=None,
+            created_notification_id=None,
             created_reminder_id=None,
             retrieval_results=[],
             retrieved_context="No relevant memories were found.",

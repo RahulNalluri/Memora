@@ -109,10 +109,12 @@ def test_chat_response_supports_action_ids() -> None:
         ),
         saved_memory_id=20,
         created_watchlist_item_id=30,
+        created_notification_id=50,
         created_reminder_id=40,
     )
 
     assert response.saved_memory_id == 20
     assert response.created_watchlist_item_id == 30
     assert response.created_reminder_id == 40
+    assert response.created_notification_id == 50
     assert response.created_task_id is None
