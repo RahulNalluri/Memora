@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from backend.app.api.routes.chat import router as chat_router
@@ -6,9 +10,40 @@ from backend.app.api.routes.notifications import router as notifications_router
 from backend.app.api.routes.reminders import router as reminders_router
 from backend.app.api.routes.tasks import router as tasks_router
 from backend.app.api.routes.watchlist import router as watchlist_router
+from backend.app.core.config import get_settings
+from backend.app.scheduler.scheduler import (
+    create_scheduler,
+    shutdown_scheduler,
+    start_scheduler,
+)
 
 
-app = FastAPI(title="Memora API", version="0.1.0")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()
+    scheduler = None
+
+    if settings.scheduler_enabled:
+        scheduler = create_scheduler(
+            notification_delivery_interval_seconds=(
+                settings.notification_delivery_interval_seconds
+            ),
+        )
+        start_scheduler(scheduler)
+        app.state.scheduler = scheduler
+
+    try:
+        yield
+    finally:
+        if scheduler is not None:
+            shutdown_scheduler(scheduler)
+
+
+app = FastAPI(
+    title="Memora API",
+    version="0.1.0",
+    lifespan=lifespan,
+)
 
 app.include_router(chat_router)
 app.include_router(tasks_router)

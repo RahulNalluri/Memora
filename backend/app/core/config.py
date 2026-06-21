@@ -17,6 +17,9 @@ class Settings(BaseSettings):
 
     database_url: str = "sqlite:///./data/memora.db"
     default_user_id: int = 1
+    
+    scheduler_enabled: bool = False
+    notification_delivery_interval_seconds: int = 60
 
     chroma_persist_dir: str = "./chroma"
     upload_dir: str = "./uploads"
