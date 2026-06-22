@@ -1,547 +1,174 @@
 from datetime import date, datetime
-from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session, sessionmaker
+from pydantic import ValidationError
 
-from backend.app.db.base import Base
-from backend.app.db.init_db import seed_default_user
-from backend.app.db.models import Habit, User
-from backend.app.services.habit_completion import (
-    HabitCompletionNotFoundError,
-    HabitCompletionService,
-    HabitNotActiveError,
-    InvalidHabitCompletionAmountError,
-    InvalidHabitCompletionStatusError,
-    InvalidHabitCompletionTransitionError,
-    InvalidHabitPeriodDateError,
-    InvalidHabitPeriodRangeError,
+from backend.app.schemas.habit_completion import (
+    HabitCompletionCreateRequest,
+    HabitCompletionListQuery,
+    HabitCompletionRead,
+    HabitCompletionUpdateRequest,
 )
 
 
-@pytest.fixture()
-def db_session() -> Session:
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(bind=engine)
-
-    TestingSessionLocal = sessionmaker(
-        autocommit=False,
-        autoflush=False,
-        bind=engine,
-    )
-
-    db = TestingSessionLocal()
-    seed_default_user(db)
-
-    try:
-        yield db
-    finally:
-        db.close()
-
-
-def create_habit(
-    db_session: Session,
-    **overrides,
-) -> Habit:
-    values = {
+def completion_data() -> dict:
+    return {
+        "id": 1,
+        "habit_id": 2,
         "user_id": 1,
-        "title": "Exercise",
-        "status": "active",
-        "frequency": "daily",
-        "schedule_mode": "fixed",
-        "target_count": 1,
-        "days_of_week": [],
-        "start_date": date(2026, 6, 1),
-        "timezone": "Asia/Kolkata",
-        "reminder_times": [],
+        "period_start": date(2026, 6, 22),
+        "period_end": date(2026, 6, 28),
+        "status": "completed",
+        "completion_count": 3,
+        "target_count_snapshot": 3,
+        "completed_at": datetime(2026, 6, 27, 18, 0),
+        "created_at": datetime(2026, 6, 22, 8, 0),
+        "updated_at": datetime(2026, 6, 27, 18, 0),
     }
-    values.update(overrides)
-
-    habit = Habit(**values)
-    db_session.add(habit)
-    db_session.commit()
-    db_session.refresh(habit)
-
-    return habit
 
 
-def test_create_daily_completion_period(db_session: Session) -> None:
-    habit = create_habit(db_session)
-    service = HabitCompletionService(db=db_session)
-
-    completion = service.get_or_create_completion(
-        habit_id=habit.id,
+def test_create_request_accepts_local_period_date() -> None:
+    request = HabitCompletionCreateRequest(
         period_date=date(2026, 6, 22),
+        initial_count=1,
+        note="  Morning exercise  ",
     )
 
-    assert completion.period_start == date(2026, 6, 22)
-    assert completion.period_end == date(2026, 6, 22)
-    assert completion.status == "pending"
-    assert completion.completion_count == 0
-    assert completion.target_count_snapshot == 1
+    assert request.period_date == date(2026, 6, 22)
+    assert request.initial_count == 1
+    assert request.note == "Morning exercise"
 
 
-def test_create_weekly_completion_period(db_session: Session) -> None:
-    habit = create_habit(
-        db_session,
-        frequency="weekly",
-        schedule_mode="fixed",
-        target_count=3,
-        days_of_week=[0, 2, 4],
-    )
-    service = HabitCompletionService(db=db_session)
+def test_create_request_defaults_to_current_period() -> None:
+    request = HabitCompletionCreateRequest()
 
-    completion = service.get_or_create_completion(
-        habit_id=habit.id,
-        period_date=date(2026, 6, 24),
-    )
-
-    assert completion.period_start == date(2026, 6, 22)
-    assert completion.period_end == date(2026, 6, 28)
-    assert completion.target_count_snapshot == 3
+    assert request.period_date is None
+    assert request.initial_count == 0
 
 
-def test_create_monthly_completion_period(db_session: Session) -> None:
-    habit = create_habit(
-        db_session,
-        frequency="monthly",
-        schedule_mode="fixed",
-        day_of_month=15,
-        monthly_overflow_policy="last_day",
-    )
-    service = HabitCompletionService(db=db_session)
+def test_create_request_rejects_negative_count() -> None:
+    with pytest.raises(ValidationError):
+        HabitCompletionCreateRequest(initial_count=-1)
 
-    completion = service.get_or_create_completion(
-        habit_id=habit.id,
-        period_date=date(2026, 6, 15),
+
+def test_increment_action_defaults_amount_to_one() -> None:
+    request = HabitCompletionUpdateRequest(action="INCREMENT")
+
+    assert request.action == "increment"
+    assert request.amount == 1
+
+
+def test_decrement_action_accepts_amount() -> None:
+    request = HabitCompletionUpdateRequest(
+        action="decrement",
+        amount=2,
     )
 
-    assert completion.period_start == date(2026, 6, 1)
-    assert completion.period_end == date(2026, 6, 30)
+    assert request.action == "decrement"
+    assert request.amount == 2
 
 
-def test_missing_period_date_uses_habit_timezone_today(
-    db_session: Session,
-) -> None:
-    habit = create_habit(
-        db_session,
-        start_date=date(2020, 1, 1),
-        timezone="Asia/Kolkata",
-    )
-    service = HabitCompletionService(db=db_session)
-
-    completion = service.get_or_create_completion(habit_id=habit.id)
-
-    expected_date = datetime.now(ZoneInfo("Asia/Kolkata")).date()
-
-    assert completion.period_start == expected_date
-    assert completion.period_end == expected_date
+def test_complete_action_rejects_amount() -> None:
+    with pytest.raises(
+        ValidationError,
+        match="amount is only allowed",
+    ):
+        HabitCompletionUpdateRequest(
+            action="complete",
+            amount=1,
+        )
 
 
-def test_get_or_create_returns_existing_period(db_session: Session) -> None:
-    habit = create_habit(db_session)
-    service = HabitCompletionService(db=db_session)
-
-    first = service.get_or_create_completion(
-        habit_id=habit.id,
-        period_date=date(2026, 6, 22),
-    )
-    second = service.get_or_create_completion(
-        habit_id=habit.id,
-        period_date=date(2026, 6, 22),
-    )
-
-    assert first.id == second.id
+def test_update_request_rejects_invalid_action() -> None:
+    with pytest.raises(ValidationError):
+        HabitCompletionUpdateRequest(action="delete")
 
 
-def test_initial_count_can_complete_period(db_session: Session) -> None:
-    habit = create_habit(
-        db_session,
-        target_count=3,
-    )
-    service = HabitCompletionService(db=db_session)
-
-    completion = service.get_or_create_completion(
-        habit_id=habit.id,
-        period_date=date(2026, 6, 22),
-        initial_count=3,
-    )
-
-    db_session.refresh(habit)
+def test_completion_read_accepts_completed_record() -> None:
+    completion = HabitCompletionRead(**completion_data())
 
     assert completion.status == "completed"
+    assert completion.completion_count == 3
     assert completion.completed_at is not None
-    assert habit.total_completions == 1
 
 
-def test_period_date_before_habit_start_is_rejected(
-    db_session: Session,
-) -> None:
-    habit = create_habit(
-        db_session,
-        start_date=date(2026, 6, 10),
-    )
-    service = HabitCompletionService(db=db_session)
+def test_completed_record_requires_completed_at() -> None:
+    data = completion_data()
+    data["completed_at"] = None
 
     with pytest.raises(
-        InvalidHabitPeriodDateError,
-        match="earlier than start_date",
+        ValidationError,
+        match="require completed_at",
     ):
-        service.get_or_create_completion(
-            habit_id=habit.id,
-            period_date=date(2026, 6, 1),
-        )
+        HabitCompletionRead(**data)
 
 
-def test_paused_habit_cannot_create_new_completion(
-    db_session: Session,
-) -> None:
-    habit = create_habit(
-        db_session,
-        status="paused",
-    )
-    service = HabitCompletionService(db=db_session)
-
-    with pytest.raises(HabitNotActiveError):
-        service.get_or_create_completion(
-            habit_id=habit.id,
-            period_date=date(2026, 6, 22),
-        )
-
-
-def test_increment_completes_target(db_session: Session) -> None:
-    habit = create_habit(
-        db_session,
-        target_count=2,
-    )
-    service = HabitCompletionService(db=db_session)
-    completion = service.get_or_create_completion(
-        habit_id=habit.id,
-        period_date=date(2026, 6, 22),
-    )
-
-    service.apply_action(
-        completion_id=completion.id,
-        action="increment",
-    )
-    updated = service.apply_action(
-        completion_id=completion.id,
-        action="increment",
-    )
-
-    db_session.refresh(habit)
-
-    assert updated.completion_count == 2
-    assert updated.status == "completed"
-    assert updated.completed_at is not None
-    assert habit.total_completions == 1
-
-
-def test_decrement_rejects_amount_above_current_count(
-    db_session: Session,
-) -> None:
-    habit = create_habit(
-        db_session,
-        target_count=3,
-    )
-    service = HabitCompletionService(db=db_session)
-    completion = service.get_or_create_completion(
-        habit_id=habit.id,
-        period_date=date(2026, 6, 22),
-        initial_count=1,
-    )
+def test_completed_record_must_meet_target() -> None:
+    data = completion_data()
+    data["completion_count"] = 2
 
     with pytest.raises(
-        InvalidHabitCompletionAmountError,
-        match="cannot exceed current count",
+        ValidationError,
+        match="must meet their target count",
     ):
-        service.apply_action(
-            completion_id=completion.id,
-            action="decrement",
-            amount=2,
-        )
+        HabitCompletionRead(**data)
 
 
-def test_decrement_reopens_completed_period(db_session: Session) -> None:
-    habit = create_habit(
-        db_session,
-        target_count=2,
-    )
-    service = HabitCompletionService(db=db_session)
-    completion = service.get_or_create_completion(
-        habit_id=habit.id,
-        period_date=date(2026, 6, 22),
-        initial_count=2,
-    )
-
-    updated = service.apply_action(
-        completion_id=completion.id,
-        action="decrement",
-    )
-
-    db_session.refresh(habit)
-
-    assert updated.completion_count == 1
-    assert updated.status == "pending"
-    assert updated.completed_at is None
-    assert habit.total_completions == 0
-
-
-def test_complete_sets_count_to_target(db_session: Session) -> None:
-    habit = create_habit(
-        db_session,
-        target_count=5,
-    )
-    service = HabitCompletionService(db=db_session)
-    completion = service.get_or_create_completion(
-        habit_id=habit.id,
-        period_date=date(2026, 6, 22),
-        initial_count=2,
-    )
-
-    completed = service.apply_action(
-        completion_id=completion.id,
-        action="complete",
-    )
-
-    assert completed.status == "completed"
-    assert completed.completion_count == 5
-    assert completed.completed_at is not None
-
-
-def test_mark_missed_preserves_partial_count(db_session: Session) -> None:
-    habit = create_habit(
-        db_session,
-        target_count=3,
-    )
-    service = HabitCompletionService(db=db_session)
-    completion = service.get_or_create_completion(
-        habit_id=habit.id,
-        period_date=date(2026, 6, 22),
-        initial_count=1,
-    )
-
-    missed = service.apply_action(
-        completion_id=completion.id,
-        action="mark_missed",
-    )
-
-    assert missed.status == "missed"
-    assert missed.completion_count == 1
-    assert missed.missed_at is not None
-    assert missed.completed_at is None
-
-
-def test_completed_period_cannot_be_marked_missed(
-    db_session: Session,
-) -> None:
-    habit = create_habit(db_session)
-    service = HabitCompletionService(db=db_session)
-    completion = service.get_or_create_completion(
-        habit_id=habit.id,
-        period_date=date(2026, 6, 22),
-        initial_count=1,
-    )
+def test_pending_record_rejects_completed_at() -> None:
+    data = completion_data()
+    data["status"] = "pending"
 
     with pytest.raises(
-        InvalidHabitCompletionTransitionError,
-        match="cannot be marked missed",
+        ValidationError,
+        match="Only completed habit records",
     ):
-        service.apply_action(
-            completion_id=completion.id,
-            action="mark_missed",
-        )
+        HabitCompletionRead(**data)
 
 
-def test_skip_clears_completion_and_missed_timestamps(
-    db_session: Session,
-) -> None:
-    habit = create_habit(db_session)
-    service = HabitCompletionService(db=db_session)
-    completion = service.get_or_create_completion(
-        habit_id=habit.id,
-        period_date=date(2026, 6, 22),
-        initial_count=1,
-    )
-
-    skipped = service.apply_action(
-        completion_id=completion.id,
-        action="skip",
-    )
-
-    db_session.refresh(habit)
-
-    assert skipped.status == "skipped"
-    assert skipped.completion_count == 1
-    assert skipped.completed_at is None
-    assert skipped.missed_at is None
-    assert habit.total_completions == 0
-
-
-def test_reset_preserves_existing_note(db_session: Session) -> None:
-    habit = create_habit(
-        db_session,
-        target_count=3,
-    )
-    service = HabitCompletionService(db=db_session)
-    completion = service.get_or_create_completion(
-        habit_id=habit.id,
-        period_date=date(2026, 6, 22),
-        initial_count=1,
-        note="Felt tired",
-    )
-
-    service.apply_action(
-        completion_id=completion.id,
-        action="mark_missed",
-    )
-    reset = service.apply_action(
-        completion_id=completion.id,
-        action="reset",
-    )
-
-    assert reset.status == "pending"
-    assert reset.completion_count == 0
-    assert reset.completed_at is None
-    assert reset.missed_at is None
-    assert reset.note == "Felt tired"
-
-
-def test_count_action_requires_reset_after_skip(
-    db_session: Session,
-) -> None:
-    habit = create_habit(db_session)
-    service = HabitCompletionService(db=db_session)
-    completion = service.get_or_create_completion(
-        habit_id=habit.id,
-        period_date=date(2026, 6, 22),
-    )
-
-    service.apply_action(
-        completion_id=completion.id,
-        action="skip",
-    )
+def test_missed_record_requires_missed_at() -> None:
+    data = completion_data()
+    data["status"] = "missed"
+    data["completion_count"] = 1
+    data["completed_at"] = None
+    data["missed_at"] = None
 
     with pytest.raises(
-        InvalidHabitCompletionTransitionError,
-        match="Reset the habit period",
+        ValidationError,
+        match="require missed_at",
     ):
-        service.apply_action(
-            completion_id=completion.id,
-            action="increment",
-        )
+        HabitCompletionRead(**data)
 
 
-def test_monthly_skip_overflow_creates_skipped_period(
-    db_session: Session,
-) -> None:
-    habit = create_habit(
-        db_session,
-        frequency="monthly",
-        schedule_mode="fixed",
-        day_of_month=31,
-        monthly_overflow_policy="skip",
-    )
-    service = HabitCompletionService(db=db_session)
+def test_completion_read_rejects_invalid_period() -> None:
+    data = completion_data()
+    data["period_start"] = date(2026, 6, 29)
+    data["period_end"] = date(2026, 6, 22)
 
-    completion = service.get_or_create_completion(
-        habit_id=habit.id,
-        period_date=date(2026, 2, 15),
-    )
-
-    assert completion.period_start == date(2026, 2, 1)
-    assert completion.period_end == date(2026, 2, 28)
-    assert completion.status == "skipped"
+    with pytest.raises(
+        ValidationError,
+        match="period_end cannot be earlier",
+    ):
+        HabitCompletionRead(**data)
 
 
-def test_list_completions_filters_status_and_period(
-    db_session: Session,
-) -> None:
-    habit = create_habit(db_session)
-    service = HabitCompletionService(db=db_session)
-
-    first = service.get_or_create_completion(
-        habit_id=habit.id,
-        period_date=date(2026, 6, 21),
-    )
-    service.apply_action(
-        completion_id=first.id,
-        action="complete",
-    )
-
-    service.get_or_create_completion(
-        habit_id=habit.id,
-        period_date=date(2026, 6, 22),
-    )
-
-    results = service.list_completions(
-        habit_id=habit.id,
+def test_completion_list_query_normalizes_status() -> None:
+    query = HabitCompletionListQuery(
         status="COMPLETED",
         period_after=date(2026, 6, 1),
         period_before=date(2026, 6, 30),
+        limit=25,
     )
 
-    assert [result.id for result in results] == [first.id]
+    assert query.status == "completed"
+    assert query.limit == 25
 
 
-def test_list_completions_rejects_invalid_status(
-    db_session: Session,
-) -> None:
-    habit = create_habit(db_session)
-    service = HabitCompletionService(db=db_session)
-
-    with pytest.raises(InvalidHabitCompletionStatusError):
-        service.list_completions(
-            habit_id=habit.id,
-            status="deleted",
-        )
-
-
-def test_list_completions_rejects_invalid_period_range(
-    db_session: Session,
-) -> None:
-    habit = create_habit(db_session)
-    service = HabitCompletionService(db=db_session)
-
-    with pytest.raises(InvalidHabitPeriodRangeError):
-        service.list_completions(
-            habit_id=habit.id,
+def test_completion_list_query_rejects_invalid_range() -> None:
+    with pytest.raises(
+        ValidationError,
+        match="period_after cannot be later",
+    ):
+        HabitCompletionListQuery(
             period_after=date(2026, 6, 30),
             period_before=date(2026, 6, 1),
-        )
-
-
-def test_completion_is_scoped_by_user(db_session: Session) -> None:
-    second_user = User(
-        id=2,
-        email="second@memora.local",
-        display_name="Second User",
-        role="user",
-    )
-    db_session.add(second_user)
-    db_session.commit()
-
-    habit = create_habit(
-        db_session,
-        user_id=2,
-        title="Second user habit",
-    )
-    service = HabitCompletionService(db=db_session)
-    completion = service.get_or_create_completion(
-        habit_id=habit.id,
-        period_date=date(2026, 6, 22),
-        user_id=2,
-    )
-
-    assert service.get_completion(
-        completion_id=completion.id,
-        user_id=1,
-    ) is None
-
-    with pytest.raises(HabitCompletionNotFoundError):
-        service.apply_action(
-            completion_id=completion.id,
-            action="complete",
-            user_id=1,
         )
