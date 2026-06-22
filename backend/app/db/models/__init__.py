@@ -1,4 +1,5 @@
 from backend.app.db.models.conversation import Conversation, Message
+from backend.app.db.models.habit import Habit, HabitCompletion
 from backend.app.db.models.memory import Memory, MemoryEntity, MemoryKeyword
 from backend.app.db.models.notification import Notification
 from backend.app.db.models.reminder import Reminder
@@ -8,6 +9,8 @@ from backend.app.db.models.watchlist import WatchlistItem
 
 __all__ = [
     "Conversation",
+    "Habit",
+    "HabitCompletion",
     "Memory",
     "MemoryEntity",
     "MemoryKeyword",

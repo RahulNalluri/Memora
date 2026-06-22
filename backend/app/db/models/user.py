@@ -10,11 +10,28 @@ class User(Base):
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
-    email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    email: Mapped[str] = mapped_column(
+        String(255),
+        unique=True,
+        index=True,
+        nullable=False,
+    )
     display_name: Mapped[str] = mapped_column(String(120), nullable=False)
-    role: Mapped[str] = mapped_column(String(50), default="admin", nullable=False)
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    role: Mapped[str] = mapped_column(
+        String(50),
+        default="admin",
+        nullable=False,
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=datetime.utcnow,
+        nullable=False,
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime,
         default=datetime.utcnow,
@@ -29,3 +46,12 @@ class User(Base):
     watchlist_items = relationship("WatchlistItem", back_populates="user")
     reminders = relationship("Reminder", back_populates="user")
     notifications = relationship("Notification", back_populates="user")
+    habits = relationship(
+        "Habit",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    habit_completions = relationship(
+        "HabitCompletion",
+        back_populates="user",
+    )
