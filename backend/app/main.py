@@ -29,6 +29,15 @@ async def lifespan(app: FastAPI):
             notification_delivery_interval_seconds=(
                 settings.notification_delivery_interval_seconds
             ),
+            habit_maintenance_interval_minutes=(
+                settings.habit_maintenance_interval_minutes
+            ),
+            habit_maintenance_batch_size=(
+                settings.habit_maintenance_batch_size
+            ),
+            habit_maintenance_max_batches=(
+                settings.habit_maintenance_max_batches
+            ),
         )
         start_scheduler(scheduler)
         app.state.scheduler = scheduler

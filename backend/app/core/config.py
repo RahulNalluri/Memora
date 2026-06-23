@@ -17,9 +17,28 @@ class Settings(BaseSettings):
 
     database_url: str = "sqlite:///./data/memora.db"
     default_user_id: int = 1
-    
+
     scheduler_enabled: bool = False
-    notification_delivery_interval_seconds: int = 60
+    notification_delivery_interval_seconds: int = Field(
+        default=60,
+        ge=1,
+        le=3600,
+    )
+    habit_maintenance_interval_minutes: int = Field(
+        default=60,
+        ge=1,
+        le=1440,
+    )
+    habit_maintenance_batch_size: int = Field(
+        default=100,
+        ge=1,
+        le=1000,
+    )
+    habit_maintenance_max_batches: int = Field(
+        default=100,
+        ge=1,
+        le=1000,
+    )
 
     chroma_persist_dir: str = "./chroma"
     upload_dir: str = "./uploads"
@@ -32,14 +51,25 @@ class Settings(BaseSettings):
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
 
     backend_cors_origins: list[str] = Field(
-        default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
+        default_factory=lambda: [
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+        ]
     )
 
     @field_validator("backend_cors_origins", mode="before")
     @classmethod
-    def parse_cors_origins(cls, value: str | list[str]) -> list[str]:
+    def parse_cors_origins(
+        cls,
+        value: str | list[str],
+    ) -> list[str]:
         if isinstance(value, str):
-            return [origin.strip() for origin in value.split(",") if origin.strip()]
+            return [
+                origin.strip()
+                for origin in value.split(",")
+                if origin.strip()
+            ]
+
         return value
 
 
