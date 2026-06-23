@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from backend.app.api.routes.chat import router as chat_router
+from backend.app.api.routes.habits import router as habits_router
 from backend.app.api.routes.memories import router as memories_router
 from backend.app.api.routes.notifications import router as notifications_router
 from backend.app.api.routes.reminders import router as reminders_router
@@ -51,6 +52,7 @@ app.include_router(watchlist_router)
 app.include_router(memories_router)
 app.include_router(reminders_router)
 app.include_router(notifications_router)
+app.include_router(habits_router)
 
 
 @app.get("/health")
