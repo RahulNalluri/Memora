@@ -1,15 +1,18 @@
 from __future__ import annotations
 
-import calendar
 import logging
-from datetime import UTC, date, datetime, timedelta
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from datetime import UTC, date, datetime
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
 from backend.app.db.models import Habit, HabitCompletion
+from backend.app.services.habit_period import (
+    HabitPeriodService,
+    InvalidHabitPeriodDateError as PeriodDateError,
+    InvalidHabitPeriodTimezoneError as PeriodTimezoneError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,9 +78,14 @@ class InvalidHabitCompletionStatusError(HabitCompletionServiceError):
 
 
 class HabitCompletionService:
-    def __init__(self, db: Session) -> None:
+    def __init__(
+        self,
+        db: Session,
+        period_service: HabitPeriodService | None = None,
+    ) -> None:
         self.db = db
         self.settings = get_settings()
+        self.period_service = period_service or HabitPeriodService()
 
     def get_or_create_completion(
         self,
@@ -102,17 +110,24 @@ class HabitCompletionService:
 
         self._validate_count(initial_count)
 
-        resolved_date = period_date or self._local_today(habit.timezone)
-        self._validate_period_date(habit=habit, period_date=resolved_date)
+        try:
+            resolved_date = period_date or self.period_service.local_today(
+                habit.timezone
+            )
+        except PeriodTimezoneError as error:
+            raise InvalidHabitTimezoneError(str(error)) from error
 
-        period_start, period_end = self._calculate_period(
-            habit=habit,
-            period_date=resolved_date,
-        )
+        try:
+            period = self.period_service.calculate_period(
+                habit=habit,
+                period_date=resolved_date,
+            )
+        except PeriodDateError as error:
+            raise InvalidHabitPeriodDateError(str(error)) from error
 
         existing = self._find_completion(
             habit_id=habit.id,
-            period_start=period_start,
+            period_start=period.start,
             user_id=resolved_user_id,
         )
 
@@ -126,9 +141,9 @@ class HabitCompletionService:
             status = "completed"
             completed_at = self._utc_now()
 
-        if self._monthly_period_should_be_skipped(
+        if self.period_service.should_skip_period(
             habit=habit,
-            period_date=resolved_date,
+            period=period,
         ):
             status = "skipped"
             completed_at = None
@@ -136,8 +151,8 @@ class HabitCompletionService:
         completion = HabitCompletion(
             habit_id=habit.id,
             user_id=resolved_user_id,
-            period_start=period_start,
-            period_end=period_end,
+            period_start=period.start,
+            period_end=period.end,
             status=status,
             completion_count=initial_count,
             target_count_snapshot=habit.target_count,
@@ -160,7 +175,7 @@ class HabitCompletionService:
                 extra={
                     "habit_id": habit.id,
                     "completion_id": completion.id,
-                    "period_start": str(period_start),
+                    "period_start": str(period.start),
                     "status": completion.status,
                 },
             )
@@ -171,7 +186,7 @@ class HabitCompletionService:
 
             existing = self._find_completion(
                 habit_id=habit.id,
-                period_start=period_start,
+                period_start=period.start,
                 user_id=resolved_user_id,
             )
 
@@ -477,86 +492,6 @@ class HabitCompletionService:
 
         return habit
 
-    def _calculate_period(
-        self,
-        *,
-        habit: Habit,
-        period_date: date,
-    ) -> tuple[date, date]:
-        if habit.frequency == "daily":
-            period_start = period_date
-            period_end = period_date
-
-        elif habit.frequency == "weekly":
-            period_start = period_date - timedelta(
-                days=period_date.weekday()
-            )
-            period_end = period_start + timedelta(days=6)
-
-        elif habit.frequency == "monthly":
-            final_day = calendar.monthrange(
-                period_date.year,
-                period_date.month,
-            )[1]
-            period_start = period_date.replace(day=1)
-            period_end = period_date.replace(day=final_day)
-
-        else:
-            raise HabitCompletionServiceError(
-                f"Unsupported habit frequency: {habit.frequency}"
-            )
-
-        period_start = max(period_start, habit.start_date)
-
-        if habit.end_date is not None:
-            period_end = min(period_end, habit.end_date)
-
-        return period_start, period_end
-
-    def _monthly_period_should_be_skipped(
-        self,
-        *,
-        habit: Habit,
-        period_date: date,
-    ) -> bool:
-        if habit.frequency != "monthly":
-            return False
-
-        if habit.schedule_mode != "fixed":
-            return False
-
-        if habit.monthly_overflow_policy != "skip":
-            return False
-
-        final_day = calendar.monthrange(
-            period_date.year,
-            period_date.month,
-        )[1]
-
-        return (
-            habit.day_of_month is not None
-            and habit.day_of_month > final_day
-        )
-
-    def _validate_period_date(
-        self,
-        *,
-        habit: Habit,
-        period_date: date,
-    ) -> None:
-        if period_date < habit.start_date:
-            raise InvalidHabitPeriodDateError(
-                "Habit period date cannot be earlier than start_date"
-            )
-
-        if (
-            habit.end_date is not None
-            and period_date > habit.end_date
-        ):
-            raise InvalidHabitPeriodDateError(
-                "Habit period date cannot be later than end_date"
-            )
-
     def _validate_period_range(
         self,
         *,
@@ -572,16 +507,6 @@ class HabitCompletionService:
                 "Habit completion period_after cannot be later than "
                 "period_before"
             )
-
-    def _local_today(self, timezone_name: str) -> date:
-        try:
-            timezone = ZoneInfo(timezone_name)
-        except ZoneInfoNotFoundError as error:
-            raise InvalidHabitTimezoneError(
-                f"Unknown habit timezone: {timezone_name}"
-            ) from error
-
-        return datetime.now(timezone).date()
 
     def _normalize_action(self, action: str) -> str:
         normalized_action = action.strip().lower()

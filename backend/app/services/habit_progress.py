@@ -1,16 +1,20 @@
 from __future__ import annotations
 
-import calendar
 import logging
-from dataclasses import dataclass
-from datetime import date, datetime, timedelta
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from datetime import date
 
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
 from backend.app.db.models import Habit, HabitCompletion
 from backend.app.schemas.habit_progress import HabitProgressRead
+from backend.app.services.habit_period import (
+    HabitPeriod,
+    HabitPeriodLimitError as PeriodLimitError,
+    HabitPeriodService,
+    InvalidHabitPeriodFrequencyError as PeriodFrequencyError,
+    InvalidHabitPeriodTimezoneError as PeriodTimezoneError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -33,16 +37,17 @@ class HabitProgressPeriodLimitError(HabitProgressServiceError):
     pass
 
 
-@dataclass(frozen=True, slots=True)
-class HabitPeriod:
-    start: date
-    end: date
-
-
 class HabitProgressService:
-    def __init__(self, db: Session) -> None:
+    def __init__(
+        self,
+        db: Session,
+        period_service: HabitPeriodService | None = None,
+    ) -> None:
         self.db = db
         self.settings = get_settings()
+        self.period_service = period_service or HabitPeriodService(
+            max_periods=MAX_CALCULATED_PERIODS
+        )
 
     def calculate_progress(
         self,
@@ -56,16 +61,32 @@ class HabitProgressService:
             habit_id=habit_id,
             user_id=resolved_user_id,
         )
-        resolved_date = as_of_date or self._local_today(habit.timezone)
-        lifecycle_state = self._lifecycle_state(
-            habit=habit,
-            as_of_date=resolved_date,
-        )
 
-        periods = self._generate_periods(
-            habit=habit,
-            as_of_date=resolved_date,
-        )
+        try:
+            resolved_date = as_of_date or self.period_service.local_today(
+                habit.timezone
+            )
+            lifecycle_state = self.period_service.lifecycle_state(
+                habit=habit,
+                as_of_date=resolved_date,
+            )
+            periods = self.period_service.generate_periods(
+                habit=habit,
+                as_of_date=resolved_date,
+            )
+        except PeriodTimezoneError as error:
+            raise InvalidHabitProgressTimezoneError(
+                str(error)
+            ) from error
+        except PeriodLimitError as error:
+            raise HabitProgressPeriodLimitError(
+                str(error)
+            ) from error
+        except PeriodFrequencyError as error:
+            raise HabitProgressServiceError(
+                str(error)
+            ) from error
+
         completions = self._load_completions(
             habit=habit,
             periods=periods,
@@ -288,7 +309,7 @@ class HabitProgressService:
 
             return completion.status
 
-        if self._monthly_period_should_be_skipped(
+        if self.period_service.should_skip_period(
             habit=habit,
             period=period,
         ):
@@ -298,174 +319,6 @@ class HabitProgressService:
             return "missed"
 
         return "pending"
-
-    def _generate_periods(
-        self,
-        *,
-        habit: Habit,
-        as_of_date: date,
-    ) -> list[HabitPeriod]:
-        if as_of_date < habit.start_date:
-            return []
-
-        effective_end = as_of_date
-
-        if (
-            habit.end_date is not None
-            and habit.end_date < effective_end
-        ):
-            effective_end = habit.end_date
-
-        if habit.frequency == "daily":
-            periods = self._daily_periods(
-                habit=habit,
-                effective_end=effective_end,
-            )
-        elif habit.frequency == "weekly":
-            periods = self._weekly_periods(
-                habit=habit,
-                effective_end=effective_end,
-            )
-        elif habit.frequency == "monthly":
-            periods = self._monthly_periods(
-                habit=habit,
-                effective_end=effective_end,
-            )
-        else:
-            raise HabitProgressServiceError(
-                f"Unsupported habit frequency: {habit.frequency}"
-            )
-
-        if len(periods) > MAX_CALCULATED_PERIODS:
-            raise HabitProgressPeriodLimitError(
-                "Habit progress period calculation limit exceeded"
-            )
-
-        return periods
-
-    def _daily_periods(
-        self,
-        *,
-        habit: Habit,
-        effective_end: date,
-    ) -> list[HabitPeriod]:
-        periods: list[HabitPeriod] = []
-        cursor = habit.start_date
-
-        while cursor <= effective_end:
-            periods.append(
-                HabitPeriod(start=cursor, end=cursor)
-            )
-            cursor += timedelta(days=1)
-
-        return periods
-
-    def _weekly_periods(
-        self,
-        *,
-        habit: Habit,
-        effective_end: date,
-    ) -> list[HabitPeriod]:
-        periods: list[HabitPeriod] = []
-        week_start = habit.start_date - timedelta(
-            days=habit.start_date.weekday()
-        )
-
-        while week_start <= effective_end:
-            week_end = week_start + timedelta(days=6)
-            period_start = max(week_start, habit.start_date)
-            period_end = week_end
-
-            if habit.end_date is not None:
-                period_end = min(period_end, habit.end_date)
-
-            periods.append(
-                HabitPeriod(
-                    start=period_start,
-                    end=period_end,
-                )
-            )
-            week_start += timedelta(days=7)
-
-        return periods
-
-    def _monthly_periods(
-        self,
-        *,
-        habit: Habit,
-        effective_end: date,
-    ) -> list[HabitPeriod]:
-        periods: list[HabitPeriod] = []
-        year = habit.start_date.year
-        month = habit.start_date.month
-
-        while date(year, month, 1) <= effective_end:
-            final_day = calendar.monthrange(year, month)[1]
-            month_start = date(year, month, 1)
-            month_end = date(year, month, final_day)
-
-            period_start = max(month_start, habit.start_date)
-            period_end = month_end
-
-            if habit.end_date is not None:
-                period_end = min(period_end, habit.end_date)
-
-            periods.append(
-                HabitPeriod(
-                    start=period_start,
-                    end=period_end,
-                )
-            )
-
-            if month == 12:
-                year += 1
-                month = 1
-            else:
-                month += 1
-
-        return periods
-
-    def _monthly_period_should_be_skipped(
-        self,
-        *,
-        habit: Habit,
-        period: HabitPeriod,
-    ) -> bool:
-        if habit.frequency != "monthly":
-            return False
-
-        if habit.schedule_mode != "fixed":
-            return False
-
-        if habit.monthly_overflow_policy != "skip":
-            return False
-
-        if habit.day_of_month is None:
-            return False
-
-        final_day = calendar.monthrange(
-            period.start.year,
-            period.start.month,
-        )[1]
-
-        return habit.day_of_month > final_day
-
-    def _lifecycle_state(
-        self,
-        *,
-        habit: Habit,
-        as_of_date: date,
-    ) -> str:
-        if as_of_date < habit.start_date:
-            return "not_started"
-
-        if (
-            habit.end_date is not None
-            and as_of_date > habit.end_date
-        ):
-            return "ended"
-
-        return "active"
 
     def _progress_percentage(
         self,
@@ -502,13 +355,3 @@ class HabitProgressService:
             )
 
         return habit
-
-    def _local_today(self, timezone_name: str) -> date:
-        try:
-            timezone = ZoneInfo(timezone_name)
-        except ZoneInfoNotFoundError as error:
-            raise InvalidHabitProgressTimezoneError(
-                f"Unknown habit timezone: {timezone_name}"
-            ) from error
-
-        return datetime.now(timezone).date()
