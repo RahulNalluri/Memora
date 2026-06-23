@@ -61,3 +61,27 @@ def test_render_memory_extraction_prompt_inserts_values() -> None:
     assert "{user_message}" not in prompt
     assert "{discovery_result}" not in prompt
     assert "{current_datetime}" not in prompt
+    
+def test_load_response_generation_prompt_template() -> None:
+    template = load_prompt_template("response_generation")
+
+    assert "You are Memora" in template
+    assert "{user_message}" in template
+    assert "{retrieved_context}" in template
+    assert "{current_datetime}" in template
+
+
+def test_render_response_generation_prompt_inserts_values() -> None:
+    prompt = render_prompt(
+        "response_generation",
+        user_message="What movie did I want to watch?",
+        retrieved_context="Relevant memories:\n1. [watchlist] User wants to watch Fight Club this weekend.",
+        current_datetime="2026-06-12 10:00:00",
+    )
+
+    assert "What movie did I want to watch?" in prompt
+    assert "User wants to watch Fight Club this weekend." in prompt
+    assert "2026-06-12 10:00:00" in prompt
+    assert "{user_message}" not in prompt
+    assert "{retrieved_context}" not in prompt
+    assert "{current_datetime}" not in prompt
