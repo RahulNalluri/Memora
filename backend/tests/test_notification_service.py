@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta
-
+from datetime import date, datetime, timedelta
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -527,3 +527,51 @@ def test_mark_read_rejects_missing_notification(db_session) -> None:
 
     with pytest.raises(NotificationNotFoundError, match="Notification not found"):
         service.mark_read(notification_id=999)
+        
+def test_create_notification_can_link_to_habit(
+    db_session,
+) -> None:
+    from backend.app.db.models import Habit
+
+    habit = Habit(
+        user_id=1,
+        title="Exercise",
+        status="active",
+        frequency="daily",
+        schedule_mode="fixed",
+        target_count=1,
+        days_of_week=[],
+        start_date=date.today(),
+        timezone="Asia/Kolkata",
+        reminder_times=["07:00:00"],
+    )
+    db_session.add(habit)
+    db_session.commit()
+    db_session.refresh(habit)
+
+    service = NotificationService(db=db_session)
+    notification = service.create_notification(
+        title="Exercise reminder",
+        message="Your exercise habit is still pending.",
+        notification_type="habit",
+        source_habit_id=habit.id,
+    )
+
+    assert notification.source_habit_id == habit.id
+
+
+def test_create_notification_rejects_missing_source_habit(
+    db_session,
+) -> None:
+    service = NotificationService(db=db_session)
+
+    with pytest.raises(
+        NotificationSourceNotFoundError,
+        match="Source habit not found",
+    ):
+        service.create_notification(
+            title="Exercise reminder",
+            message="Your exercise habit is still pending.",
+            notification_type="habit",
+            source_habit_id=999,
+        )

@@ -375,3 +375,66 @@ def test_process_missing_habit_raises_error(
             execution_time=execution_time(2026, 6, 23),
             user_id=1,
         )
+        
+def test_maintenance_schedules_habit_notifications(
+    db_session: Session,
+) -> None:
+    from backend.app.db.models import Notification
+
+    habit = create_habit(
+        db_session,
+        start_date=date(2026, 6, 23),
+        reminder_times=["07:00:00"],
+    )
+    service = HabitMaintenanceService(db=db_session)
+
+    result = service.process_habit(
+        habit_id=habit.id,
+        execution_time=execution_time(2026, 6, 23),
+        user_id=1,
+    )
+
+    notifications = (
+        db_session.execute(
+            select(Notification).where(
+                Notification.source_habit_id == habit.id
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    assert result.created_notification_count == 1
+    assert len(notifications) == 1
+    assert notifications[0].notification_type == "habit"
+
+
+def test_notification_failure_does_not_undo_maintenance(
+    db_session: Session,
+) -> None:
+    class CrashingHabitNotificationService:
+        def schedule_habit_notifications(self, **kwargs):
+            raise RuntimeError("notification scheduling failed")
+
+    habit = create_habit(
+        db_session,
+        start_date=date(2026, 6, 23),
+    )
+    service = HabitMaintenanceService(
+        db=db_session,
+        notification_service=(
+            CrashingHabitNotificationService()
+        ),
+    )
+
+    result = service.process_habit(
+        habit_id=habit.id,
+        execution_time=execution_time(2026, 6, 23),
+        user_id=1,
+    )
+
+    assert result.processed_habit_ids == [habit.id]
+    assert result.refreshed_habit_ids == [habit.id]
+    assert result.notification_failed_habit_ids == [
+        habit.id
+    ]

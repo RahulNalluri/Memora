@@ -4,7 +4,14 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
-from backend.app.db.models import Memory, Message, Notification, Reminder, Task
+from backend.app.db.models import (
+    Habit,
+    Memory,
+    Message,
+    Notification,
+    Reminder,
+    Task,
+)
 
 
 VALID_NOTIFICATION_STATUSES = {
@@ -14,7 +21,12 @@ VALID_NOTIFICATION_STATUSES = {
     "archived",
     "failed",
 }
-VALID_NOTIFICATION_PRIORITIES = {"low", "medium", "high", "urgent"}
+VALID_NOTIFICATION_PRIORITIES = {
+    "low",
+    "medium",
+    "high",
+    "urgent",
+}
 VALID_NOTIFICATION_TYPES = {
     "reminder",
     "task",
@@ -101,9 +113,13 @@ class NotificationService:
         normalized_title = self._normalize_title(title)
         normalized_message = self._normalize_message(message)
         normalized_type = self._normalize_type(notification_type)
-        normalized_channel = self._normalize_channel(notification_channel)
+        normalized_channel = self._normalize_channel(
+            notification_channel
+        )
         normalized_priority = self._normalize_priority(priority)
-        normalized_recipient = self._normalize_optional_text(recipient)
+        normalized_recipient = self._normalize_optional_text(
+            recipient
+        )
 
         self._validate_schedule_window(
             scheduled_for=scheduled_for,
@@ -115,6 +131,7 @@ class NotificationService:
             source_message_id=source_message_id,
             source_reminder_id=source_reminder_id,
             source_task_id=source_task_id,
+            source_habit_id=source_habit_id,
             source_memory_id=source_memory_id,
         )
 
@@ -157,7 +174,11 @@ class NotificationService:
             self.db.query(Notification)
             .filter(
                 Notification.id == notification_id,
-                Notification.user_id == (user_id or self.settings.default_user_id),
+                Notification.user_id
+                == (
+                    user_id
+                    or self.settings.default_user_id
+                ),
             )
             .first()
         )
@@ -173,7 +194,9 @@ class NotificationService:
         limit: int = 50,
         user_id: int | None = None,
     ) -> list[Notification]:
-        resolved_user_id = user_id or self.settings.default_user_id
+        resolved_user_id = (
+            user_id or self.settings.default_user_id
+        )
         normalized_limit = self._normalize_limit(limit)
 
         query = self.db.query(Notification).filter(
@@ -182,21 +205,39 @@ class NotificationService:
 
         if status is not None:
             normalized_status = self._normalize_status(status)
-            query = query.filter(Notification.status == normalized_status)
+            query = query.filter(
+                Notification.status == normalized_status
+            )
         elif not include_archived:
-            query = query.filter(Notification.status != "archived")
+            query = query.filter(
+                Notification.status != "archived"
+            )
 
         if notification_type is not None:
-            normalized_type = self._normalize_type(notification_type)
-            query = query.filter(Notification.notification_type == normalized_type)
+            normalized_type = self._normalize_type(
+                notification_type
+            )
+            query = query.filter(
+                Notification.notification_type
+                == normalized_type
+            )
 
         if notification_channel is not None:
-            normalized_channel = self._normalize_channel(notification_channel)
-            query = query.filter(Notification.notification_channel == normalized_channel)
+            normalized_channel = self._normalize_channel(
+                notification_channel
+            )
+            query = query.filter(
+                Notification.notification_channel
+                == normalized_channel
+            )
 
         if priority is not None:
-            normalized_priority = self._normalize_priority(priority)
-            query = query.filter(Notification.priority == normalized_priority)
+            normalized_priority = self._normalize_priority(
+                priority
+            )
+            query = query.filter(
+                Notification.priority == normalized_priority
+            )
 
         if not include_expired:
             now = self._utc_now()
@@ -229,7 +270,9 @@ class NotificationService:
 
         notification.status = "delivered"
         notification.delivered_at = self._utc_now()
-        notification.last_attempted_at = notification.delivered_at
+        notification.last_attempted_at = (
+            notification.delivered_at
+        )
         notification.delivery_attempts += 1
         notification.error_message = None
         notification.failed_at = None
@@ -250,7 +293,9 @@ class NotificationService:
         now = self._utc_now()
         notification.status = "read"
         notification.read_at = now
-        notification.delivered_at = notification.delivered_at or now
+        notification.delivered_at = (
+            notification.delivered_at or now
+        )
         notification.error_message = None
         notification.failed_at = None
         notification.archived_at = None
@@ -273,7 +318,9 @@ class NotificationService:
         notification.failed_at = now
         notification.last_attempted_at = now
         notification.delivery_attempts += 1
-        notification.error_message = self._normalize_optional_text(error_message)
+        notification.error_message = (
+            self._normalize_optional_text(error_message)
+        )
         notification.archived_at = None
 
         return self._commit_notification(notification)
@@ -312,7 +359,10 @@ class NotificationService:
 
         return self._commit_notification(notification)
 
-    def _commit_notification(self, notification: Notification) -> Notification:
+    def _commit_notification(
+        self,
+        notification: Notification,
+    ) -> Notification:
         try:
             self.db.commit()
             self.db.refresh(notification)
@@ -342,7 +392,9 @@ class NotificationService:
         normalized = value.strip()
 
         if not normalized:
-            raise EmptyNotificationTitleError("Notification title cannot be empty")
+            raise EmptyNotificationTitleError(
+                "Notification title cannot be empty"
+            )
 
         return normalized
 
@@ -350,11 +402,16 @@ class NotificationService:
         normalized = value.strip()
 
         if not normalized:
-            raise EmptyNotificationMessageError("Notification message cannot be empty")
+            raise EmptyNotificationMessageError(
+                "Notification message cannot be empty"
+            )
 
         return normalized
 
-    def _normalize_optional_text(self, value: str | None) -> str | None:
+    def _normalize_optional_text(
+        self,
+        value: str | None,
+    ) -> str | None:
         if value is None:
             return None
 
@@ -381,22 +438,32 @@ class NotificationService:
 
         return normalized_priority
 
-    def _normalize_type(self, notification_type: str) -> str:
+    def _normalize_type(
+        self,
+        notification_type: str,
+    ) -> str:
         normalized_type = notification_type.strip().lower()
 
         if normalized_type not in VALID_NOTIFICATION_TYPES:
             raise InvalidNotificationTypeError(
-                f"Invalid notification type: {notification_type}"
+                f"Invalid notification type: "
+                f"{notification_type}"
             )
 
         return normalized_type
 
-    def _normalize_channel(self, notification_channel: str) -> str:
-        normalized_channel = notification_channel.strip().lower()
+    def _normalize_channel(
+        self,
+        notification_channel: str,
+    ) -> str:
+        normalized_channel = (
+            notification_channel.strip().lower()
+        )
 
         if normalized_channel not in VALID_NOTIFICATION_CHANNELS:
             raise InvalidNotificationChannelError(
-                f"Invalid notification channel: {notification_channel}"
+                f"Invalid notification channel: "
+                f"{notification_channel}"
             )
 
         return normalized_channel
@@ -420,7 +487,8 @@ class NotificationService:
 
         if expires_at <= scheduled_for:
             raise InvalidNotificationScheduleError(
-                "Notification expires_at must be later than scheduled_for"
+                "Notification expires_at must be later than "
+                "scheduled_for"
             )
 
     def _ensure_sources_exist(
@@ -429,42 +497,71 @@ class NotificationService:
         source_message_id: int | None,
         source_reminder_id: int | None,
         source_task_id: int | None,
+        source_habit_id: int | None,
         source_memory_id: int | None,
     ) -> None:
         if source_message_id is not None:
             message = (
                 self.db.query(Message)
-                .filter(Message.id == source_message_id, Message.user_id == user_id)
+                .filter(
+                    Message.id == source_message_id,
+                    Message.user_id == user_id,
+                )
                 .first()
             )
 
             if message is None:
                 raise NotificationSourceNotFoundError(
-                    f"Source message not found: {source_message_id}"
+                    f"Source message not found: "
+                    f"{source_message_id}"
                 )
 
         if source_reminder_id is not None:
             reminder = (
                 self.db.query(Reminder)
-                .filter(Reminder.id == source_reminder_id, Reminder.user_id == user_id)
+                .filter(
+                    Reminder.id == source_reminder_id,
+                    Reminder.user_id == user_id,
+                )
                 .first()
             )
 
             if reminder is None:
                 raise NotificationSourceNotFoundError(
-                    f"Source reminder not found: {source_reminder_id}"
+                    f"Source reminder not found: "
+                    f"{source_reminder_id}"
                 )
 
         if source_task_id is not None:
             task = (
                 self.db.query(Task)
-                .filter(Task.id == source_task_id, Task.user_id == user_id)
+                .filter(
+                    Task.id == source_task_id,
+                    Task.user_id == user_id,
+                )
                 .first()
             )
 
             if task is None:
                 raise NotificationSourceNotFoundError(
-                    f"Source task not found: {source_task_id}"
+                    f"Source task not found: "
+                    f"{source_task_id}"
+                )
+
+        if source_habit_id is not None:
+            habit = (
+                self.db.query(Habit)
+                .filter(
+                    Habit.id == source_habit_id,
+                    Habit.user_id == user_id,
+                )
+                .first()
+            )
+
+            if habit is None:
+                raise NotificationSourceNotFoundError(
+                    f"Source habit not found: "
+                    f"{source_habit_id}"
                 )
 
         if source_memory_id is not None:
@@ -480,7 +577,8 @@ class NotificationService:
 
             if memory is None:
                 raise NotificationSourceNotFoundError(
-                    f"Source memory not found: {source_memory_id}"
+                    f"Source memory not found: "
+                    f"{source_memory_id}"
                 )
 
     def _utc_now(self) -> datetime:
