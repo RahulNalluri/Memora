@@ -118,3 +118,23 @@ def test_chat_response_supports_action_ids() -> None:
     assert response.created_reminder_id == 40
     assert response.created_notification_id == 50
     assert response.created_task_id is None
+    
+def test_chat_response_supports_created_habit_id() -> None:
+    response = ChatResponse(
+        assistant_response="Your habit has been created.",
+        conversation_id=1,
+        user_message_id=2,
+        assistant_message_id=3,
+        discovery={
+            "primary_intent": "create_habit",
+            "memory_candidate": True,
+            "memory_type": "habit",
+            "importance_score": 7,
+            "requires_action": True,
+            "action_type": "create_habit",
+            "should_store": True,
+        },
+        created_habit_id=25,
+    )
+
+    assert response.created_habit_id == 25

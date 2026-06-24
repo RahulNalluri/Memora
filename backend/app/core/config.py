@@ -1,4 +1,5 @@
 from functools import lru_cache
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -17,6 +18,7 @@ class Settings(BaseSettings):
 
     database_url: str = "sqlite:///./data/memora.db"
     default_user_id: int = 1
+    default_timezone: str = "UTC"
 
     scheduler_enabled: bool = False
     notification_delivery_interval_seconds: int = Field(
@@ -56,6 +58,23 @@ class Settings(BaseSettings):
             "http://127.0.0.1:3000",
         ]
     )
+
+    @field_validator("default_timezone")
+    @classmethod
+    def validate_default_timezone(cls, value: str) -> str:
+        timezone_name = value.strip()
+
+        if not timezone_name:
+            raise ValueError("default_timezone cannot be empty")
+
+        try:
+            ZoneInfo(timezone_name)
+        except ZoneInfoNotFoundError as error:
+            raise ValueError(
+                f"Unknown default_timezone: {timezone_name}"
+            ) from error
+
+        return timezone_name
 
     @field_validator("backend_cors_origins", mode="before")
     @classmethod

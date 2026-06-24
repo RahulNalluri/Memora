@@ -7,6 +7,10 @@ from backend.app.schemas.discovery import DiscoveryResult
 from backend.app.schemas.memory_extraction import MemoryExtractionResult
 from backend.app.schemas.retrieval import RetrievalResult
 from backend.app.services.chat import ChatConversationNotFoundError, ChatService
+from backend.app.services.habit_chat_action import HabitChatActionResult
+from backend.app.services.habit_chat_action import (
+    HabitChatActionResult,
+)
 
 
 class FakeConversation:
@@ -184,6 +188,7 @@ def test_chat_service_handles_basic_greeting_flow() -> None:
     assert response.created_watchlist_item_id is None
     assert response.created_reminder_id is None
     assert response.created_notification_id is None
+    assert response.created_habit_id is None
     assert response.retrieval_results == []
     assert response.retrieved_context == "No relevant memories were found."
 
@@ -213,6 +218,7 @@ def test_chat_service_handles_basic_greeting_flow() -> None:
         "created_watchlist_item_id": None,
         "created_reminder_id": None,
         "created_notification_id": None,
+        "created_habit_id": None,
     }
 
     assert parts["discovery_service"].last_user_message == "Hello"
@@ -996,3 +1002,184 @@ def test_chat_service_rejects_missing_existing_conversation() -> None:
             ),
             current_datetime=datetime(2026, 6, 12, 10, 0, 0),
         )
+
+
+class FakeHabitChatActionService:
+    def __init__(
+        self,
+        result: HabitChatActionResult,
+    ) -> None:
+        self.result = result
+        self.calls: list[dict] = []
+
+    def create_from_extraction(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.result
+
+
+class FailingResponseGenerationService:
+    def generate_response(self, **kwargs):
+        raise AssertionError(
+            "Response generation should not run for habit actions"
+        )
+
+
+def make_habit_discovery() -> DiscoveryResult:
+    return DiscoveryResult(
+        primary_intent="create_habit",
+        memory_candidate=True,
+        memory_type="habit",
+        importance_score=7,
+        requires_retrieval=False,
+        retrieval_targets=[],
+        requires_llm_response=True,
+        requires_action=True,
+        action_type="create_habit",
+        entities=["Exercise", "three times per week"],
+        keywords=["exercise", "habit", "weekly"],
+        sensitive_data_detected=False,
+        sensitive_data_types=[],
+        should_store=True,
+        reasoning="User wants to create a habit.",
+    )
+
+
+def make_habit_extraction(
+    *,
+    creation_ready: bool = True,
+) -> MemoryExtractionResult:
+    return MemoryExtractionResult(
+        raw_input="Exercise three times every week at 7 AM.",
+        summary="User wants to exercise three times every week.",
+        intent="create_habit",
+        memory_type="habit",
+        importance_score=7,
+        confidence_score=0.95,
+        entities=[],
+        keywords=["exercise", "habit", "weekly"],
+        metadata={
+            "title": "Exercise",
+            "frequency": "weekly",
+            "schedule_mode": "flexible",
+            "target_count": 3,
+            "days_of_week": [],
+            "reminder_times": ["07:00:00"],
+            "habit_creation_ready": creation_ready,
+            "clarification_question": (
+                None
+                if creation_ready
+                else "How many times per week?"
+            ),
+        },
+    )
+
+
+def test_chat_service_creates_habit_with_deterministic_response() -> None:
+    current_datetime = datetime(2026, 6, 24, 10, 0, 0)
+    conversation_service = FakeConversationService()
+    habit_action_service = FakeHabitChatActionService(
+        result=HabitChatActionResult(
+            created_habit_id=70,
+        )
+    )
+
+    service = ChatService(
+        conversation_service=conversation_service,
+        discovery_service=FakeDiscoveryService(
+            discovery=make_habit_discovery()
+        ),
+        memory_extraction_service=(
+            FakeMemoryExtractionServiceWithResult(
+                extraction=make_habit_extraction()
+            )
+        ),
+        memory_service=FakeMemoryServiceWithSave(),
+        retrieval_service=FakeRetrievalService(),
+        context_builder=FakeContextBuilder(),
+        response_generation_service=(
+            FailingResponseGenerationService()
+        ),
+        habit_chat_action_service=habit_action_service,
+    )
+
+    response = service.handle_message(
+        request=ChatRequest(
+            message="Exercise three times every week at 7 AM.",
+            user_id=1,
+        ),
+        current_datetime=current_datetime,
+    )
+
+    assert response.created_habit_id == 70
+    assert response.saved_memory_id == 20
+    assert response.assistant_response == (
+        "Your habit has been created successfully."
+    )
+
+    assert len(habit_action_service.calls) == 1
+    call = habit_action_service.calls[0]
+
+    assert call["source_message_id"] == 10
+    assert call["source_memory_id"] == 20
+    assert call["user_id"] == 1
+    assert call["extraction"].memory_type == "habit"
+
+    assistant_metadata = (
+        conversation_service.saved_messages[1][
+            "message_metadata"
+        ]
+    )
+
+    assert assistant_metadata["created_habit_id"] == 70
+    assert assistant_metadata["saved_memory_id"] == 20
+
+
+def test_chat_service_returns_habit_clarification_without_llm() -> None:
+    current_datetime = datetime(2026, 6, 24, 10, 0, 0)
+    conversation_service = FakeConversationService()
+    clarification = "How many times per week?"
+    habit_action_service = FakeHabitChatActionService(
+        result=HabitChatActionResult(
+            clarification_question=clarification,
+        )
+    )
+
+    service = ChatService(
+        conversation_service=conversation_service,
+        discovery_service=FakeDiscoveryService(
+            discovery=make_habit_discovery()
+        ),
+        memory_extraction_service=(
+            FakeMemoryExtractionServiceWithResult(
+                extraction=make_habit_extraction(
+                    creation_ready=False
+                )
+            )
+        ),
+        memory_service=FakeMemoryServiceWithSave(),
+        retrieval_service=FakeRetrievalService(),
+        context_builder=FakeContextBuilder(),
+        response_generation_service=(
+            FailingResponseGenerationService()
+        ),
+        habit_chat_action_service=habit_action_service,
+    )
+
+    response = service.handle_message(
+        request=ChatRequest(
+            message="Make exercise a weekly habit.",
+            user_id=1,
+        ),
+        current_datetime=current_datetime,
+    )
+
+    assert response.created_habit_id is None
+    assert response.assistant_response == clarification
+
+    assistant_metadata = (
+        conversation_service.saved_messages[1][
+            "message_metadata"
+        ]
+    )
+
+    assert assistant_metadata["created_habit_id"] is None

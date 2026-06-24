@@ -168,3 +168,68 @@ Return valid JSON only.
 Do not include markdown.
 Do not include explanation outside the JSON.
 Do not include chain-of-thought.
+
+For a habit, use this metadata structure:
+
+{
+  "title": "",
+  "description": null,
+  "frequency": "",
+  "schedule_mode": "",
+  "target_count": 1,
+  "days_of_week": [],
+  "day_of_month": null,
+  "monthly_overflow_policy": null,
+  "start_date": null,
+  "end_date": null,
+  "timezone": null,
+  "reminder_times": [],
+  "habit_creation_ready": true,
+  "clarification_question": null
+}
+
+Habit extraction rules:
+
+- title must be a short actionable habit name.
+- description should preserve useful details not represented elsewhere.
+- frequency must be daily, weekly, or monthly.
+- schedule_mode must be fixed or flexible.
+- target_count must be between 1 and 100.
+- Use Monday=0, Tuesday=1, Wednesday=2, Thursday=3, Friday=4, Saturday=5, and Sunday=6.
+- reminder_times must contain local times in HH:MM:SS format without timezone offsets.
+- Do not invent reminder times.
+- Do not invent a timezone.
+- Resolve explicit relative dates using current date and time.
+- Use null when an optional value was not provided.
+
+Daily habit rules:
+
+- Daily habits must use schedule_mode fixed.
+- days_of_week must be empty.
+- day_of_month must be null.
+- monthly_overflow_policy must be null.
+- Example: "Drink water eight times daily" means frequency daily and target_count 8.
+
+Weekly habit rules:
+
+- Use schedule_mode fixed when specific weekdays are provided.
+- Fixed weekly habits must include days_of_week.
+- Use schedule_mode flexible when the user gives a weekly target without specific weekdays.
+- Flexible weekly habits must use an empty days_of_week list.
+- Example: "Exercise Monday, Wednesday and Friday" means fixed weekly scheduling with days_of_week [0, 2, 4].
+- Example: "Exercise three times per week" means flexible weekly scheduling with target_count 3.
+
+Monthly habit rules:
+
+- Use schedule_mode fixed when a specific day of the month is provided.
+- Fixed monthly habits must include day_of_month.
+- Use monthly_overflow_policy last_day unless the user explicitly requests skipping months without that date.
+- Use schedule_mode flexible when the user gives a monthly target without a specific day.
+- Flexible monthly habits must set day_of_month and monthly_overflow_policy to null.
+
+Creation-readiness rules:
+
+- Set habit_creation_ready to true only when the title and schedule can be safely determined.
+- Set habit_creation_ready to false when frequency, schedule, target, date, or another essential detail is ambiguous.
+- When habit_creation_ready is false, provide one short clarification_question.
+- Never guess essential habit scheduling information.

@@ -10,13 +10,23 @@ from backend.app.services.context_builder import ContextBuilder
 from backend.app.services.conversation import ConversationService
 from backend.app.services.discovery import DiscoveryService
 from backend.app.services.embedding import EmbeddingService
-from backend.app.services.llm.provider import OpenAICompatibleLLMProvider
+from backend.app.services.habit import HabitService
+from backend.app.services.habit_chat_action import (
+    HabitChatActionService,
+)
+from backend.app.services.llm.provider import (
+    OpenAICompatibleLLMProvider,
+)
 from backend.app.services.memory import MemoryService
-from backend.app.services.memory_extraction import MemoryExtractionService
+from backend.app.services.memory_extraction import (
+    MemoryExtractionService,
+)
 from backend.app.services.memory_indexing import MemoryIndexingService
 from backend.app.services.notification import NotificationService
 from backend.app.services.reminder import ReminderService
-from backend.app.services.response_generation import ResponseGenerationService
+from backend.app.services.response_generation import (
+    ResponseGenerationService,
+)
 from backend.app.services.retrieval import RetrievalService
 from backend.app.services.task import TaskService
 from backend.app.services.vector_store import VectorStoreService
@@ -34,20 +44,32 @@ def get_vector_store_service() -> VectorStoreService:
 
 
 def get_llm_provider() -> OpenAICompatibleLLMProvider:
-    return OpenAICompatibleLLMProvider(settings=get_settings())
+    return OpenAICompatibleLLMProvider(
+        settings=get_settings()
+    )
 
 
 def get_chat_service(
     db: Session = Depends(get_db),
-    embedding_service: EmbeddingService = Depends(get_embedding_service),
-    vector_store_service: VectorStoreService = Depends(get_vector_store_service),
+    embedding_service: EmbeddingService = Depends(
+        get_embedding_service
+    ),
+    vector_store_service: VectorStoreService = Depends(
+        get_vector_store_service
+    ),
 ) -> ChatService:
+    settings = get_settings()
     llm_provider = get_llm_provider()
 
     conversation_service = ConversationService(db=db)
-    discovery_service = DiscoveryService(llm_provider=llm_provider)
-    memory_extraction_service = MemoryExtractionService(llm_provider=llm_provider)
+    discovery_service = DiscoveryService(
+        llm_provider=llm_provider
+    )
+    memory_extraction_service = MemoryExtractionService(
+        llm_provider=llm_provider
+    )
     memory_service = MemoryService(db=db)
+    habit_service = HabitService(db=db)
 
     memory_indexing_service = MemoryIndexingService(
         embedding_service=embedding_service,
@@ -58,6 +80,11 @@ def get_chat_service(
         db=db,
         embedding_service=embedding_service,
         vector_store_service=vector_store_service,
+    )
+
+    habit_chat_action_service = HabitChatActionService(
+        habit_service=habit_service,
+        default_timezone=settings.default_timezone,
     )
 
     return ChatService(
@@ -74,5 +101,6 @@ def get_chat_service(
         watchlist_service=WatchlistService(db=db),
         reminder_service=ReminderService(db=db),
         notification_service=NotificationService(db=db),
+        habit_chat_action_service=habit_chat_action_service,
         memory_indexing_service=memory_indexing_service,
     )

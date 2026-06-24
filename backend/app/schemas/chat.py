@@ -23,7 +23,10 @@ class ChatRequest(BaseModel):
 
 
 class ChatResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", use_enum_values=True)
+    model_config = ConfigDict(
+        extra="forbid",
+        use_enum_values=True,
+    )
 
     assistant_response: str
     conversation_id: int
@@ -37,8 +40,11 @@ class ChatResponse(BaseModel):
     created_watchlist_item_id: int | None = None
     created_reminder_id: int | None = None
     created_notification_id: int | None = None
+    created_habit_id: int | None = None
 
-    retrieval_results: list[RetrievalResult] = Field(default_factory=list)
+    retrieval_results: list[RetrievalResult] = Field(
+        default_factory=list
+    )
     retrieved_context: str | None = None
 
     @field_validator("assistant_response")
