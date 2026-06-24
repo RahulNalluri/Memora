@@ -55,3 +55,9 @@ class User(Base):
         "HabitCompletion",
         back_populates="user",
     )
+    
+    birthdays = relationship(
+        "Birthday",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
