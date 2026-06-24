@@ -17,6 +17,7 @@ from backend.app.schemas.habit_completion import (
     HabitCompletionRead,
     HabitCompletionUpdateRequest,
 )
+from backend.app.schemas.habit_dashboard import HabitDashboardRead
 from backend.app.schemas.habit_progress import HabitProgressRead
 from backend.app.services.habit import (
     HabitEndedError,
@@ -41,6 +42,10 @@ from backend.app.services.habit_completion import (
     InvalidHabitPeriodDateError,
     InvalidHabitPeriodRangeError,
     InvalidHabitTimezoneError,
+)
+from backend.app.services.habit_dashboard import (
+    HabitDashboardCalculationError,
+    HabitDashboardService,
 )
 from backend.app.services.habit_progress import (
     HabitProgressHabitNotFoundError,
@@ -123,6 +128,29 @@ def create_habit(
     except HabitSourceNotFoundError as error:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+
+
+@router.get(
+    "/dashboard",
+    response_model=HabitDashboardRead,
+)
+def get_habit_dashboard(
+    as_of_date: date = Query(...),
+    user_id: int = 1,
+    db: Session = Depends(get_db),
+) -> HabitDashboardRead:
+    service = HabitDashboardService(db=db)
+
+    try:
+        return service.get_dashboard(
+            as_of_date=as_of_date,
+            user_id=user_id,
+        )
+    except HabitDashboardCalculationError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(error),
         ) from error
 

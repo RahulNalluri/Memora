@@ -1,4 +1,4 @@
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,6 +18,9 @@ from backend.app.services.habit_progress import (
     HabitProgressHabitNotFoundError,
 )
 
+from backend.app.services.habit_dashboard import (
+    HabitDashboardCalculationError,
+)
 
 class FakeHabit:
     def __init__(
@@ -647,3 +650,116 @@ def test_progress_returns_404_for_missing_habit(
     response = client.get("/habits/999/progress")
 
     assert response.status_code == 404
+    
+    
+def dashboard_payload() -> dict:
+    return {
+        "as_of_date": date(2026, 6, 24),
+        "generated_at": datetime(
+            2026,
+            6,
+            24,
+            10,
+            0,
+            tzinfo=UTC,
+        ),
+        "active_habits": 1,
+        "due_on_date": 1,
+        "completed_due": 0,
+        "pending_due": 1,
+        "missed_due": 0,
+        "skipped_due": 0,
+        "best_current_streak": 2,
+        "total_completions": 10,
+        "items": [
+            {
+                "habit_id": 1,
+                "completion_id": None,
+                "title": "Exercise",
+                "frequency": "daily",
+                "schedule_mode": "fixed",
+                "timezone": "Asia/Kolkata",
+                "period_start": date(2026, 6, 24),
+                "period_end": date(2026, 6, 24),
+                "status": "pending",
+                "completion_count": 0,
+                "target_count": 1,
+                "progress_percentage": 0,
+                "current_streak": 2,
+                "longest_streak": 5,
+                "reminder_times": [time(7, 0)],
+            }
+        ],
+    }
+
+
+def test_get_habit_dashboard_returns_dashboard(
+    monkeypatch,
+) -> None:
+    class FakeDashboardService:
+        def __init__(self, db) -> None:
+            pass
+
+        def get_dashboard(self, *, as_of_date, user_id):
+            assert as_of_date == date(2026, 6, 24)
+            assert user_id == 1
+            return dashboard_payload()
+
+    monkeypatch.setattr(
+        "backend.app.api.routes.habits.HabitDashboardService",
+        FakeDashboardService,
+    )
+
+    client = TestClient(app)
+    response = client.get(
+        "/habits/dashboard?as_of_date=2026-06-24"
+    )
+
+    assert response.status_code == 200
+    assert response.json()["active_habits"] == 1
+    assert response.json()["due_on_date"] == 1
+    assert response.json()["items"][0]["title"] == "Exercise"
+
+
+def test_get_habit_dashboard_requires_as_of_date() -> None:
+    client = TestClient(app)
+    response = client.get("/habits/dashboard")
+
+    assert response.status_code == 422
+
+
+def test_get_habit_dashboard_rejects_invalid_date() -> None:
+    client = TestClient(app)
+    response = client.get(
+        "/habits/dashboard?as_of_date=not-a-date"
+    )
+
+    assert response.status_code == 422
+
+
+def test_get_habit_dashboard_returns_400_for_calculation_error(
+    monkeypatch,
+) -> None:
+    class FakeDashboardService:
+        def __init__(self, db) -> None:
+            pass
+
+        def get_dashboard(self, **kwargs):
+            raise HabitDashboardCalculationError(
+                "Unable to calculate habit dashboard"
+            )
+
+    monkeypatch.setattr(
+        "backend.app.api.routes.habits.HabitDashboardService",
+        FakeDashboardService,
+    )
+
+    client = TestClient(app)
+    response = client.get(
+        "/habits/dashboard?as_of_date=2026-06-24"
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == (
+        "Unable to calculate habit dashboard"
+    )
