@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
 from backend.app.db.models import (
+    Birthday,
     Habit,
     Memory,
     Message,
@@ -132,6 +133,7 @@ class NotificationService:
             source_reminder_id=source_reminder_id,
             source_task_id=source_task_id,
             source_habit_id=source_habit_id,
+            source_birthday_id=source_birthday_id,
             source_memory_id=source_memory_id,
         )
 
@@ -498,6 +500,7 @@ class NotificationService:
         source_reminder_id: int | None,
         source_task_id: int | None,
         source_habit_id: int | None,
+        source_birthday_id: int | None,
         source_memory_id: int | None,
     ) -> None:
         if source_message_id is not None:
@@ -562,6 +565,22 @@ class NotificationService:
                 raise NotificationSourceNotFoundError(
                     f"Source habit not found: "
                     f"{source_habit_id}"
+                )
+
+        if source_birthday_id is not None:
+            birthday = (
+                self.db.query(Birthday)
+                .filter(
+                    Birthday.id == source_birthday_id,
+                    Birthday.user_id == user_id,
+                )
+                .first()
+            )
+
+            if birthday is None:
+                raise NotificationSourceNotFoundError(
+                    f"Source birthday not found: "
+                    f"{source_birthday_id}"
                 )
 
         if source_memory_id is not None:

@@ -15,19 +15,16 @@ from backend.app.core.config import get_settings
 from backend.app.db.models import Birthday, Memory, Message
 from backend.app.schemas.birthday import (
     BirthdayCreateRequest,
+    BirthdayEditRequest,
     BirthdayRead,
     BirthdayUpcomingRead,
+)
+from backend.app.services.birthday_notification import (
+    BirthdayNotificationService,
 )
 from backend.app.services.birthday_occurrence import (
     BirthdayOccurrenceService,
     BirthdayOccurrenceServiceError,
-)
-
-from backend.app.schemas.birthday import (
-    BirthdayCreateRequest,
-    BirthdayEditRequest,
-    BirthdayRead,
-    BirthdayUpcomingRead,
 )
 
 logger = logging.getLogger(__name__)
@@ -62,9 +59,7 @@ class DuplicateBirthdayError(BirthdayServiceError):
     pass
 
 
-class InvalidBirthdayStateTransitionError(
-    BirthdayServiceError
-):
+class InvalidBirthdayStateTransitionError(BirthdayServiceError):
     pass
 
 
@@ -72,15 +67,19 @@ class BirthdayService:
     def __init__(
         self,
         db: Session,
-        occurrence_service: (
-            BirthdayOccurrenceService | None
+        occurrence_service: BirthdayOccurrenceService | None = None,
+        birthday_notification_service: (
+            BirthdayNotificationService | None
         ) = None,
     ) -> None:
         self.db = db
         self.settings = get_settings()
         self.occurrence_service = (
-            occurrence_service
-            or BirthdayOccurrenceService()
+            occurrence_service or BirthdayOccurrenceService()
+        )
+        self.birthday_notification_service = (
+            birthday_notification_service
+            or BirthdayNotificationService(db=db)
         )
 
     def create_birthday(
@@ -103,9 +102,7 @@ class BirthdayService:
         birthday_metadata: dict[str, Any] | None = None,
         user_id: int | None = None,
     ) -> Birthday:
-        resolved_user_id = (
-            user_id or self.settings.default_user_id
-        )
+        resolved_user_id = user_id or self.settings.default_user_id
 
         try:
             request = BirthdayCreateRequest(
@@ -134,9 +131,7 @@ class BirthdayService:
                 f"Invalid birthday data: {error}"
             ) from error
 
-        local_today = self._local_today(
-            request.timezone
-        )
+        local_today = self._local_today(request.timezone)
 
         try:
             self.occurrence_service.calculate(
@@ -147,9 +142,7 @@ class BirthdayService:
                 leap_day_policy=request.leap_day_policy,
             )
         except BirthdayOccurrenceServiceError as error:
-            raise InvalidBirthdayDataError(
-                str(error)
-            ) from error
+            raise InvalidBirthdayDataError(str(error)) from error
 
         self._ensure_sources_exist(
             user_id=resolved_user_id,
@@ -157,19 +150,19 @@ class BirthdayService:
             source_memory_id=request.source_memory_id,
         )
 
-        normalized_name = self._normalize_name_key(
-            request.name
-        )
+        normalized_name = self._normalize_name_key(request.name)
 
-        if self._find_duplicate(
-            user_id=resolved_user_id,
-            normalized_name=normalized_name,
-            birth_month=request.birth_month,
-            birth_day=request.birth_day,
-        ) is not None:
+        if (
+            self._find_duplicate(
+                user_id=resolved_user_id,
+                normalized_name=normalized_name,
+                birth_month=request.birth_month,
+                birth_day=request.birth_day,
+            )
+            is not None
+        ):
             raise DuplicateBirthdayError(
-                "A birthday with the same name and date "
-                "already exists."
+                "A birthday with the same name and date already exists."
             )
 
         birthday = Birthday(
@@ -185,22 +178,23 @@ class BirthdayService:
             notes=request.notes,
             status="active",
             timezone=request.timezone,
-            reminder_days_before=list(
-                request.reminder_days_before
-            ),
+            reminder_days_before=list(request.reminder_days_before),
             reminder_time=request.reminder_time,
             leap_day_policy=request.leap_day_policy,
             source_message_id=request.source_message_id,
             source_memory_id=request.source_memory_id,
-            birthday_metadata=dict(
-                request.birthday_metadata or {}
-            ),
+            birthday_metadata=dict(request.birthday_metadata or {}),
         )
 
         try:
             self.db.add(birthday)
             self.db.commit()
             self.db.refresh(birthday)
+
+            self.birthday_notification_service.schedule_birthday_notifications(
+                birthday_id=birthday.id,
+                user_id=resolved_user_id,
+            )
 
             logger.info(
                 "Birthday created",
@@ -219,13 +213,12 @@ class BirthdayService:
 
             if self._is_duplicate_error(error):
                 raise DuplicateBirthdayError(
-                    "A birthday with the same name and date "
-                    "already exists."
+                    "A birthday with the same name and date already exists."
                 ) from error
 
             raise InvalidBirthdayDataError(
-                "Birthday could not be saved because a "
-                "database constraint was violated."
+                "Birthday could not be saved because a database "
+                "constraint was violated."
             ) from error
 
         except Exception:
@@ -238,9 +231,7 @@ class BirthdayService:
         birthday_id: int,
         user_id: int | None = None,
     ) -> Birthday | None:
-        resolved_user_id = (
-            user_id or self.settings.default_user_id
-        )
+        resolved_user_id = user_id or self.settings.default_user_id
 
         return (
             self.db.query(Birthday)
@@ -250,8 +241,7 @@ class BirthdayService:
             )
             .first()
         )
-        
-    
+
     def update_birthday(
         self,
         *,
@@ -263,15 +253,10 @@ class BirthdayService:
             birthday_id=birthday_id,
             user_id=user_id,
         )
-        updates = request.model_dump(
-            exclude_unset=True
-        )
+        updates = request.model_dump(exclude_unset=True)
 
         merged_data = {
-            "name": updates.get(
-                "name",
-                birthday.name,
-            ),
+            "name": updates.get("name", birthday.name),
             "birth_month": updates.get(
                 "birth_month",
                 birthday.birth_month,
@@ -305,10 +290,7 @@ class BirthdayService:
                 if "notes" in updates
                 else birthday.notes
             ),
-            "timezone": updates.get(
-                "timezone",
-                birthday.timezone,
-            ),
+            "timezone": updates.get("timezone", birthday.timezone),
             "reminder_days_before": updates.get(
                 "reminder_days_before",
                 birthday.reminder_days_before,
@@ -331,17 +313,13 @@ class BirthdayService:
         }
 
         try:
-            validated = BirthdayCreateRequest(
-                **merged_data
-            )
+            validated = BirthdayCreateRequest(**merged_data)
         except ValidationError as error:
             raise InvalidBirthdayDataError(
                 f"Invalid birthday data: {error}"
             ) from error
 
-        local_today = self._local_today(
-            validated.timezone
-        )
+        local_today = self._local_today(validated.timezone)
 
         try:
             self.occurrence_service.calculate(
@@ -349,18 +327,12 @@ class BirthdayService:
                 birth_day=validated.birth_day,
                 birth_year=validated.birth_year,
                 as_of_date=local_today,
-                leap_day_policy=(
-                    validated.leap_day_policy
-                ),
+                leap_day_policy=validated.leap_day_policy,
             )
         except BirthdayOccurrenceServiceError as error:
-            raise InvalidBirthdayDataError(
-                str(error)
-            ) from error
+            raise InvalidBirthdayDataError(str(error)) from error
 
-        normalized_name = self._normalize_name_key(
-            validated.name
-        )
+        normalized_name = self._normalize_name_key(validated.name)
         duplicate = self._find_duplicate(
             user_id=birthday.user_id,
             normalized_name=normalized_name,
@@ -371,8 +343,7 @@ class BirthdayService:
 
         if duplicate is not None:
             raise DuplicateBirthdayError(
-                "A birthday with the same name and date "
-                "already exists."
+                "A birthday with the same name and date already exists."
             )
 
         birthday.name = validated.name
@@ -389,16 +360,25 @@ class BirthdayService:
             validated.reminder_days_before
         )
         birthday.reminder_time = validated.reminder_time
-        birthday.leap_day_policy = (
-            validated.leap_day_policy
-        )
+        birthday.leap_day_policy = validated.leap_day_policy
         birthday.birthday_metadata = (
             dict(validated.birthday_metadata)
             if validated.birthday_metadata is not None
             else None
         )
 
-        return self._commit_birthday(birthday)
+        updated = self._commit_birthday(birthday)
+
+        self.birthday_notification_service.archive_future_notifications(
+            birthday_id=updated.id,
+            user_id=updated.user_id,
+        )
+        self.birthday_notification_service.schedule_birthday_notifications(
+            birthday_id=updated.id,
+            user_id=updated.user_id,
+        )
+
+        return updated
 
     def list_birthdays(
         self,
@@ -409,29 +389,19 @@ class BirthdayService:
         limit: int = 50,
         user_id: int | None = None,
     ) -> list[Birthday]:
-        resolved_user_id = (
-            user_id or self.settings.default_user_id
-        )
+        resolved_user_id = user_id or self.settings.default_user_id
         query = self.db.query(Birthday).filter(
             Birthday.user_id == resolved_user_id
         )
 
         if status is not None:
-            normalized_status = self._normalize_status(
-                status
-            )
-            query = query.filter(
-                Birthday.status == normalized_status
-            )
+            normalized_status = self._normalize_status(status)
+            query = query.filter(Birthday.status == normalized_status)
         elif not include_archived:
-            query = query.filter(
-                Birthday.status != "archived"
-            )
+            query = query.filter(Birthday.status != "archived")
 
-        normalized_relationship = (
-            self._normalize_optional_text(
-                relationship
-            )
+        normalized_relationship = self._normalize_optional_text(
+            relationship
         )
 
         if normalized_relationship is not None:
@@ -458,17 +428,13 @@ class BirthdayService:
         limit: int = 50,
         user_id: int | None = None,
     ) -> list[BirthdayUpcomingRead]:
-        resolved_user_id = (
-            user_id or self.settings.default_user_id
-        )
+        resolved_user_id = user_id or self.settings.default_user_id
         normalized_window = self._normalize_upcoming_days(
             upcoming_days
         )
         normalized_limit = self._normalize_limit(limit)
-        normalized_relationship = (
-            self._normalize_optional_text(
-                relationship
-            )
+        normalized_relationship = self._normalize_optional_text(
+            relationship
         )
 
         query = self.db.query(Birthday).filter(
@@ -487,39 +453,30 @@ class BirthdayService:
 
         for birthday in birthdays:
             try:
-                occurrence = (
-                    self.occurrence_service.calculate(
-                        birth_month=birthday.birth_month,
-                        birth_day=birthday.birth_day,
-                        birth_year=birthday.birth_year,
-                        as_of_date=as_of_date,
-                        leap_day_policy=(
-                            birthday.leap_day_policy
-                        ),
-                    )
+                occurrence = self.occurrence_service.calculate(
+                    birth_month=birthday.birth_month,
+                    birth_day=birthday.birth_day,
+                    birth_year=birthday.birth_year,
+                    as_of_date=as_of_date,
+                    leap_day_policy=birthday.leap_day_policy,
                 )
             except BirthdayOccurrenceServiceError as error:
                 raise InvalidBirthdayDataError(
-                    f"Invalid stored birthday "
-                    f"{birthday.id}: {error}"
+                    f"Invalid stored birthday {birthday.id}: {error}"
                 ) from error
 
             if occurrence.days_until > normalized_window:
                 continue
 
-            birthday_data = (
-                BirthdayRead.model_validate(
-                    birthday
-                ).model_dump()
-            )
+            birthday_data = BirthdayRead.model_validate(
+                birthday
+            ).model_dump()
 
             upcoming.append(
                 BirthdayUpcomingRead(
                     **birthday_data,
                     as_of_date=as_of_date,
-                    next_occurrence=(
-                        occurrence.next_occurrence
-                    ),
+                    next_occurrence=occurrence.next_occurrence,
                     days_until=occurrence.days_until,
                     turning_age=occurrence.turning_age,
                 )
@@ -547,12 +504,23 @@ class BirthdayService:
         )
 
         if birthday.status == "archived":
+            self.birthday_notification_service.archive_future_notifications(
+                birthday_id=birthday.id,
+                user_id=birthday.user_id,
+            )
             return birthday
 
         birthday.status = "archived"
         birthday.archived_at = self._utc_now()
 
-        return self._commit_birthday(birthday)
+        archived = self._commit_birthday(birthday)
+
+        self.birthday_notification_service.archive_future_notifications(
+            birthday_id=archived.id,
+            user_id=archived.user_id,
+        )
+
+        return archived
 
     def restore_birthday(
         self,
@@ -566,12 +534,23 @@ class BirthdayService:
         )
 
         if birthday.status == "active":
+            self.birthday_notification_service.schedule_birthday_notifications(
+                birthday_id=birthday.id,
+                user_id=birthday.user_id,
+            )
             return birthday
 
         birthday.status = "active"
         birthday.archived_at = None
 
-        return self._commit_birthday(birthday)
+        restored = self._commit_birthday(birthday)
+
+        self.birthday_notification_service.schedule_birthday_notifications(
+            birthday_id=restored.id,
+            user_id=restored.user_id,
+        )
+
+        return restored
 
     def _get_required_birthday(
         self,
@@ -614,19 +593,18 @@ class BirthdayService:
 
             if self._is_duplicate_error(error):
                 raise DuplicateBirthdayError(
-                    "A birthday with the same name and date "
-                    "already exists."
+                    "A birthday with the same name and date already exists."
                 ) from error
 
             raise InvalidBirthdayDataError(
-                "Birthday could not be updated because a "
-                "database constraint was violated."
+                "Birthday could not be updated because a database "
+                "constraint was violated."
             ) from error
 
         except Exception:
             self.db.rollback()
             raise
- 
+
     def _find_duplicate(
         self,
         *,
@@ -644,9 +622,7 @@ class BirthdayService:
         )
 
         if exclude_birthday_id is not None:
-            query = query.filter(
-                Birthday.id != exclude_birthday_id
-            )
+            query = query.filter(Birthday.id != exclude_birthday_id)
 
         return query.first()
 
@@ -669,8 +645,7 @@ class BirthdayService:
 
             if message is None:
                 raise BirthdaySourceNotFoundError(
-                    f"Source message not found: "
-                    f"{source_message_id}"
+                    f"Source message not found: {source_message_id}"
                 )
 
         if source_memory_id is not None:
@@ -686,21 +661,15 @@ class BirthdayService:
 
             if memory is None:
                 raise BirthdaySourceNotFoundError(
-                    f"Source memory not found: "
-                    f"{source_memory_id}"
+                    f"Source memory not found: {source_memory_id}"
                 )
 
     def _normalize_name_key(
         self,
         value: str,
     ) -> str:
-        unicode_normalized = unicodedata.normalize(
-            "NFKC",
-            value,
-        )
-        return " ".join(
-            unicode_normalized.casefold().split()
-        )
+        unicode_normalized = unicodedata.normalize("NFKC", value)
+        return " ".join(unicode_normalized.casefold().split())
 
     def _normalize_status(
         self,
@@ -757,8 +726,7 @@ class BirthdayService:
             timezone = ZoneInfo(timezone_name)
         except ZoneInfoNotFoundError as error:
             raise InvalidBirthdayDataError(
-                f"Unknown birthday timezone: "
-                f"{timezone_name}"
+                f"Unknown birthday timezone: {timezone_name}"
             ) from error
 
         return datetime.now(timezone).date()

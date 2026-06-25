@@ -5,6 +5,9 @@ from datetime import UTC, datetime
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
+from backend.app.scheduler.jobs.birthday_jobs import (
+    run_birthday_notification_job,
+)
 from backend.app.scheduler.jobs.habit_jobs import (
     run_habit_maintenance_job,
 )
@@ -16,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 NOTIFICATION_DELIVERY_JOB_ID = "notification_delivery"
 HABIT_MAINTENANCE_JOB_ID = "habit_maintenance"
+BIRTHDAY_NOTIFICATION_JOB_ID = "birthday_notification"
 
 
 def create_scheduler(
@@ -24,6 +28,9 @@ def create_scheduler(
     habit_maintenance_interval_minutes: int = 60,
     habit_maintenance_batch_size: int = 100,
     habit_maintenance_max_batches: int = 100,
+    birthday_notification_interval_minutes: int = 60,
+    birthday_notification_batch_size: int = 100,
+    birthday_notification_max_batches: int = 100,
 ) -> BackgroundScheduler:
     scheduler = BackgroundScheduler(timezone="UTC")
 
@@ -62,6 +69,31 @@ def create_scheduler(
             "max_batches": max(
                 1,
                 habit_maintenance_max_batches,
+            ),
+        },
+    )
+
+    scheduler.add_job(
+        run_birthday_notification_job,
+        trigger="interval",
+        minutes=max(
+            1,
+            birthday_notification_interval_minutes,
+        ),
+        id=BIRTHDAY_NOTIFICATION_JOB_ID,
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=300,
+        next_run_time=datetime.now(UTC),
+        kwargs={
+            "batch_size": max(
+                1,
+                birthday_notification_batch_size,
+            ),
+            "max_batches": max(
+                1,
+                birthday_notification_max_batches,
             ),
         },
     )
