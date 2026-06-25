@@ -280,3 +280,29 @@ class DailyBriefingListQuery(BaseModel):
             return value.strip().lower()
 
         return value
+    
+class DailyBriefingGenerateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    briefing_date: date | None = None
+    timezone: str = "Asia/Kolkata"
+    force_regenerate: bool = False
+
+    @field_validator("timezone")
+    @classmethod
+    def normalize_timezone(cls, value: str) -> str:
+        cleaned = value.strip()
+
+        if not cleaned:
+            raise ValueError("Daily briefing timezone cannot be empty.")
+
+        return cleaned
+
+
+class DailyBriefingRunResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    briefing: DailyBriefingRead
+    notification_id: int | None = None
+    created_new_briefing: bool
+    reused_existing_briefing: bool

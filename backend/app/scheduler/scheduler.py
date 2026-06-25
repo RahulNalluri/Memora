@@ -8,6 +8,9 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from backend.app.scheduler.jobs.birthday_jobs import (
     run_birthday_notification_job,
 )
+from backend.app.scheduler.jobs.daily_briefing_jobs import (
+    run_daily_briefing_job,
+)
 from backend.app.scheduler.jobs.habit_jobs import (
     run_habit_maintenance_job,
 )
@@ -20,6 +23,7 @@ logger = logging.getLogger(__name__)
 NOTIFICATION_DELIVERY_JOB_ID = "notification_delivery"
 HABIT_MAINTENANCE_JOB_ID = "habit_maintenance"
 BIRTHDAY_NOTIFICATION_JOB_ID = "birthday_notification"
+DAILY_BRIEFING_JOB_ID = "daily_briefing"
 
 
 def create_scheduler(
@@ -31,6 +35,9 @@ def create_scheduler(
     birthday_notification_interval_minutes: int = 60,
     birthday_notification_batch_size: int = 100,
     birthday_notification_max_batches: int = 100,
+    daily_briefing_hour_utc: int = 1,
+    daily_briefing_minute_utc: int = 30,
+    daily_briefing_timezone: str = "Asia/Kolkata",
 ) -> BackgroundScheduler:
     scheduler = BackgroundScheduler(timezone="UTC")
 
@@ -95,6 +102,27 @@ def create_scheduler(
                 1,
                 birthday_notification_max_batches,
             ),
+        },
+    )
+
+    scheduler.add_job(
+        run_daily_briefing_job,
+        trigger="cron",
+        hour=max(
+            0,
+            min(daily_briefing_hour_utc, 23),
+        ),
+        minute=max(
+            0,
+            min(daily_briefing_minute_utc, 59),
+        ),
+        id=DAILY_BRIEFING_JOB_ID,
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=900,
+        kwargs={
+            "timezone": daily_briefing_timezone,
         },
     )
 
