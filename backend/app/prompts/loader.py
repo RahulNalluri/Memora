@@ -37,3 +37,14 @@ def render_discovery_prompt(user_message: str, current_datetime: str) -> str:
         user_message=user_message,
         current_datetime=current_datetime,
     )
+    
+def render_daily_briefing_prompt(
+    *,
+    briefing_date: str,
+    briefing_context: str,
+) -> str:
+    return render_prompt(
+        "daily_briefing",
+        briefing_date=briefing_date,
+        briefing_context=briefing_context,
+    )

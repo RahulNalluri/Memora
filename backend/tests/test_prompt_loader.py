@@ -6,6 +6,7 @@ from backend.app.prompts.loader import (
     render_prompt,
 )
 
+from backend.app.prompts.loader import render_daily_briefing_prompt
 
 def test_load_discovery_prompt_template() -> None:
     template = load_prompt_template("discovery")
@@ -85,3 +86,13 @@ def test_render_response_generation_prompt_inserts_values() -> None:
     assert "{user_message}" not in prompt
     assert "{retrieved_context}" not in prompt
     assert "{current_datetime}" not in prompt
+    
+def test_render_daily_briefing_prompt_inserts_values() -> None:
+    prompt = render_daily_briefing_prompt(
+        briefing_date="2026-06-25",
+        briefing_context='[{"section_type": "tasks"}]',
+    )
+
+    assert "2026-06-25" in prompt
+    assert '[{"section_type": "tasks"}]' in prompt
+    assert "Daily Briefing Writer" in prompt

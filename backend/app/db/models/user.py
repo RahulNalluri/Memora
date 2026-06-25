@@ -38,6 +38,11 @@ class User(Base):
         onupdate=datetime.utcnow,
         nullable=False,
     )
+    daily_briefings = relationship(
+        "DailyBriefing",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )   
 
     conversations = relationship("Conversation", back_populates="user")
     messages = relationship("Message", back_populates="user")
