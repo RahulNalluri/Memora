@@ -175,3 +175,86 @@ def test_memory_extraction_service_rejects_invalid_schema_data() -> None:
             discovery_result=make_watchlist_discovery_result(),
             current_datetime=datetime(2026, 6, 9, 10, 0, 0),
         )
+        
+def make_habit_discovery_result() -> DiscoveryResult:
+    return DiscoveryResult(
+        primary_intent="create_habit",
+        memory_candidate=True,
+        memory_type="habit",
+        importance_score=8,
+        requires_retrieval=False,
+        retrieval_targets=[],
+        requires_llm_response=True,
+        requires_action=True,
+        action_type="create_habit",
+        entities=[],
+        keywords=["habit"],
+        sensitive_data_detected=False,
+        sensitive_data_types=[],
+        should_store=True,
+        reasoning="User wants to create a habit.",
+    )
+
+
+def test_memory_extraction_deterministically_extracts_natural_daily_habit() -> None:
+    service = MemoryExtractionService(llm_provider=FakeLLMProvider(content=""))
+
+    result = service.extract(
+        user_message="Read for 20 minutes daily at 19:00.",
+        discovery_result=make_habit_discovery_result(),
+        current_datetime=datetime(2026, 6, 26, 10, 0, 0),
+    )
+
+    assert result.memory_type == "habit"
+    assert result.metadata["habit_creation_ready"] is True
+    assert result.metadata["title"] == "Read for"
+    assert result.metadata["frequency"] == "daily"
+    assert result.metadata["target_count"] == 20
+    assert result.metadata["target_unit"] == "minutes"
+    assert result.metadata["reminder_times"] == ["19:00:00"]
+
+
+def test_memory_extraction_deterministically_extracts_weekdays() -> None:
+    service = MemoryExtractionService(llm_provider=FakeLLMProvider(content=""))
+
+    result = service.extract(
+        user_message="Go to gym every weekdays at 07:30.",
+        discovery_result=make_habit_discovery_result(),
+        current_datetime=datetime(2026, 6, 26, 10, 0, 0),
+    )
+
+    assert result.metadata["title"] == "gym"
+    assert result.metadata["frequency"] == "weekly"
+    assert result.metadata["schedule_mode"] == "fixed"
+    assert result.metadata["days_of_week"] == [0, 1, 2, 3, 4]
+    assert result.metadata["target_count"] == 5
+    assert result.metadata["reminder_times"] == ["07:30:00"]
+
+
+def test_memory_extraction_deterministically_extracts_target_units() -> None:
+    service = MemoryExtractionService(llm_provider=FakeLLMProvider(content=""))
+
+    result = service.extract(
+        user_message="Drink water 8 glasses daily.",
+        discovery_result=make_habit_discovery_result(),
+        current_datetime=datetime(2026, 6, 26, 10, 0, 0),
+    )
+
+    assert result.metadata["title"] == "Drink water"
+    assert result.metadata["frequency"] == "daily"
+    assert result.metadata["target_count"] == 8
+    assert result.metadata["target_unit"] == "glasses"
+
+
+def test_memory_extraction_vague_habit_requests_clarification() -> None:
+    service = MemoryExtractionService(llm_provider=FakeLLMProvider(content=""))
+
+    result = service.extract(
+        user_message="Create an exercise habit.",
+        discovery_result=make_habit_discovery_result(),
+        current_datetime=datetime(2026, 6, 26, 10, 0, 0),
+    )
+
+    assert result.metadata["habit_creation_ready"] is False
+    assert result.metadata["title"] == "exercise"
+    assert "How often" in result.metadata["clarification_question"]

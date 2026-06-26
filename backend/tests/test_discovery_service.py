@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 import pytest
 
@@ -8,6 +8,11 @@ from backend.app.services.discovery import (
     DiscoveryValidationError,
 )
 from backend.app.services.llm.provider import LLMResponse
+
+
+class FailingLLMProvider:
+    def chat(self, request):
+        raise AssertionError("LLM should not be called.")
 
 
 class FakeLLMProvider:
@@ -27,26 +32,92 @@ class FakeLLMProvider:
         )
 
 
-def test_discovery_service_returns_valid_discovery_result() -> None:
+def test_discovery_detects_create_habit_without_llm() -> None:
+    service = DiscoveryService(llm_provider=FailingLLMProvider())
+
+    result = service.discover(
+        user_message="Create a habit named Drink Water every day.",
+        current_datetime=datetime(2026, 6, 26, tzinfo=UTC),
+    )
+
+    assert result.primary_intent == "create_habit"
+    assert result.memory_type == "habit"
+    assert result.action_type == "create_habit"
+    assert result.requires_action is True
+    assert result.should_store is True
+
+
+def test_discovery_detects_greeting_with_name_without_llm() -> None:
+    service = DiscoveryService(llm_provider=FailingLLMProvider())
+
+    result = service.discover(
+        user_message="Good morning Memora",
+        current_datetime=datetime(2026, 6, 26, tzinfo=UTC),
+    )
+
+    assert result.primary_intent == "greeting"
+    assert result.should_store is False
+
+
+def test_discovery_detects_task_without_llm() -> None:
+    service = DiscoveryService(llm_provider=FailingLLMProvider())
+
+    result = service.discover(
+        user_message="Buy groceries tomorrow",
+        current_datetime=datetime(2026, 6, 26, tzinfo=UTC),
+    )
+
+    assert result.primary_intent == "create_task"
+    assert result.memory_type == "task"
+    assert result.action_type == "create_task"
+
+
+def test_discovery_detects_remember_to_with_time_as_reminder() -> None:
+    service = DiscoveryService(llm_provider=FailingLLMProvider())
+
+    result = service.discover(
+        user_message="Remember to pay rent tomorrow",
+        current_datetime=datetime(2026, 6, 26, tzinfo=UTC),
+    )
+
+    assert result.primary_intent == "create_reminder"
+    assert result.memory_type == "reminder"
+    assert result.action_type == "create_reminder"
+
+
+def test_discovery_detects_daily_briefing_without_llm() -> None:
+    service = DiscoveryService(llm_provider=FailingLLMProvider())
+
+    result = service.discover(
+        user_message="Give me my daily briefing",
+        current_datetime=datetime(2026, 6, 26, tzinfo=UTC),
+    )
+
+    assert result.primary_intent == "daily_briefing"
+    assert result.requires_retrieval is True
+    assert "tasks" in result.retrieval_targets
+
+
+def test_discovery_service_uses_llm_for_unclear_message() -> None:
     fake_provider = FakeLLMProvider(
         content="""
         {
-          "primary_intent": "create_watchlist_item",
+          "primary_intent": "save_memory",
           "secondary_intents": [],
           "memory_candidate": true,
-          "memory_type": "watchlist",
+          "memory_type": "general_memory",
           "importance_score": 5,
           "requires_retrieval": false,
           "retrieval_targets": [],
           "requires_llm_response": true,
-          "requires_action": true,
-          "action_type": "create_watchlist_item",
-          "entities": ["Interstellar", "this weekend"],
-          "keywords": ["movie", "interstellar", "watch"],
+          "requires_action": false,
+          "action_type": "create_memory",
+          "entities": ["blue notebook", "old lamp"],
+          "keywords": ["notebook", "lamp"],
           "sensitive_data_detected": false,
           "sensitive_data_types": [],
           "should_store": true,
-          "reasoning": "User wants to add a movie to watchlist."
+          "reasoning": "User shared a personal note worth remembering."
         }
         """
     )
@@ -54,22 +125,22 @@ def test_discovery_service_returns_valid_discovery_result() -> None:
     service = DiscoveryService(llm_provider=fake_provider)
 
     result = service.discover(
-        user_message="I want to watch Interstellar this weekend.",
+        user_message="The blue notebook belongs beside the old lamp.",
         current_datetime=datetime(2026, 5, 31, 10, 0, 0),
     )
 
-    assert result.primary_intent == "create_watchlist_item"
-    assert result.memory_type == "watchlist"
-    assert result.action_type == "create_watchlist_item"
+    assert result.primary_intent == "save_memory"
+    assert result.memory_type == "general_memory"
+    assert result.action_type == "create_memory"
     assert result.should_store is True
-    assert result.entities == ["Interstellar", "this weekend"]
+    assert result.entities == ["blue notebook", "old lamp"]
 
 
-def test_discovery_service_sends_rendered_prompt_to_llm() -> None:
+def test_discovery_service_sends_rendered_prompt_to_llm_for_unclear_message() -> None:
     fake_provider = FakeLLMProvider(
         content="""
         {
-          "primary_intent": "greeting",
+          "primary_intent": "general_question",
           "secondary_intents": [],
           "memory_candidate": false,
           "memory_type": null,
@@ -78,13 +149,13 @@ def test_discovery_service_sends_rendered_prompt_to_llm() -> None:
           "retrieval_targets": [],
           "requires_llm_response": true,
           "requires_action": false,
-          "action_type": null,
+          "action_type": "answer_question",
           "entities": [],
           "keywords": [],
           "sensitive_data_detected": false,
           "sensitive_data_types": [],
           "should_store": false,
-          "reasoning": "Greeting only."
+          "reasoning": "Unclear message needs LLM classification."
         }
         """
     )
@@ -92,31 +163,31 @@ def test_discovery_service_sends_rendered_prompt_to_llm() -> None:
     service = DiscoveryService(llm_provider=fake_provider)
 
     service.discover(
-        user_message="Hello",
+        user_message="Explain the cobalt lamp note.",
         current_datetime=datetime(2026, 5, 31, 10, 0, 0),
     )
 
     sent_message = fake_provider.last_request.messages[0]
 
     assert sent_message.role == "system"
-    assert "Hello" in sent_message.content
+    assert "Explain the cobalt lamp note." in sent_message.content
     assert "2026-05-31T10:00:00" in sent_message.content
     assert "{user_message}" not in sent_message.content
     assert "{current_datetime}" not in sent_message.content
 
 
-def test_discovery_service_rejects_invalid_json() -> None:
+def test_discovery_service_rejects_invalid_json_from_llm_fallback() -> None:
     fake_provider = FakeLLMProvider(content="not json")
     service = DiscoveryService(llm_provider=fake_provider)
 
     with pytest.raises(DiscoveryJSONError, match="LLM returned invalid JSON"):
         service.discover(
-            user_message="Hello",
+            user_message="Classify the cobalt lamp note.",
             current_datetime=datetime(2026, 5, 31, 10, 0, 0),
         )
 
 
-def test_discovery_service_rejects_invalid_discovery_data() -> None:
+def test_discovery_service_rejects_invalid_discovery_data_from_llm_fallback() -> None:
     fake_provider = FakeLLMProvider(
         content="""
         {
@@ -126,8 +197,11 @@ def test_discovery_service_rejects_invalid_discovery_data() -> None:
     )
     service = DiscoveryService(llm_provider=fake_provider)
 
-    with pytest.raises(DiscoveryValidationError, match="LLM returned invalid discovery data"):
+    with pytest.raises(
+        DiscoveryValidationError,
+        match="LLM returned invalid discovery data",
+    ):
         service.discover(
-            user_message="Hello",
+            user_message="Classify the cobalt lamp note.",
             current_datetime=datetime(2026, 5, 31, 10, 0, 0),
         )
