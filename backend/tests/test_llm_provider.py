@@ -1,13 +1,23 @@
+import httpx
 import pytest
 from pydantic import ValidationError
 
 from backend.app.core.config import Settings
 from backend.app.services.llm.provider import (
     LLMMessage,
+    LLMProviderResponseError,
     LLMRequest,
     OpenAICompatibleLLMProvider,
 )
 
+
+def make_settings() -> Settings:
+    return Settings(
+        llm_api_key="test-key",
+        llm_base_url="https://example.com/v1",
+        llm_model="test-model",
+        llm_provider="test-provider",
+    )
 
 class FakeHTTPResponse:
     def __init__(self, payload: dict) -> None:
@@ -122,3 +132,49 @@ def test_provider_close_closes_client() -> None:
     provider.close()
 
     assert fake_client.closed is True
+    
+    
+def test_provider_wraps_http_status_errors() -> None:
+    request = httpx.Request(
+        "POST",
+        "https://example.com/v1/chat/completions",
+    )
+    response = httpx.Response(
+        status_code=429,
+        request=request,
+        text='{"error":{"message":"rate limited"}}',
+    )
+
+    class FailingHTTPResponse:
+        text = response.text
+
+        def raise_for_status(self) -> None:
+            raise httpx.HTTPStatusError(
+                "Too Many Requests",
+                request=request,
+                response=response,
+            )
+
+    class FailingHTTPClient:
+        def post(self, url: str, headers: dict, json: dict):
+            return FailingHTTPResponse()
+
+        def close(self) -> None:
+            return None
+
+    provider = OpenAICompatibleLLMProvider(
+        settings=make_settings(),
+        client=FailingHTTPClient(),
+    )
+
+    with pytest.raises(
+        LLMProviderResponseError,
+        match="LLM provider HTTP error: 429",
+    ) as error_info:
+        provider.chat(
+            LLMRequest(messages=[LLMMessage(role="user", content="Hello")])
+        )
+
+    assert error_info.value.provider == "test-provider"
+    assert error_info.value.model == "test-model"
+    assert "rate limited" in error_info.value.response_preview
