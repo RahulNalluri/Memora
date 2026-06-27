@@ -66,3 +66,13 @@ class User(Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    email_accounts = relationship(
+        "EmailAccount",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    email_messages = relationship(
+        "EmailMessage",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )

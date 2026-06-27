@@ -12,6 +12,7 @@ from backend.app.db.models.task import Task
 from backend.app.db.models.user import User
 from backend.app.db.models.watchlist import WatchlistItem
 from backend.app.db.models.daily_briefing import DailyBriefing  
+from backend.app.db.models.email import EmailAccount, EmailMessage
 
 __all__ = [
     "Birthday",
@@ -28,4 +29,6 @@ __all__ = [
     "User",
     "WatchlistItem",
     "DailyBriefing",
+    "EmailAccount",
+    "EmailMessage",
 ]

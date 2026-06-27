@@ -15,6 +15,7 @@ from backend.app.schemas.daily_briefing import (
     DailyBriefingSourceItem,
 )
 from backend.app.services.birthday import BirthdayService
+from backend.app.services.email import EmailService
 from backend.app.services.habit_dashboard import HabitDashboardService
 
 logger = logging.getLogger(__name__)
@@ -27,11 +28,13 @@ class DailyBriefingContextService:
         self,
         db: Session,
         birthday_service: BirthdayService | None = None,
+        email_service: EmailService | None = None,
         habit_dashboard_service: HabitDashboardService | None = None,
     ) -> None:
         self.db = db
         self.settings = get_settings()
         self.birthday_service = birthday_service or BirthdayService(db=db)
+        self.email_service = email_service or EmailService(db=db)
         self.habit_dashboard_service = (
             habit_dashboard_service or HabitDashboardService(db=db)
         )
@@ -51,7 +54,13 @@ class DailyBriefingContextService:
                 Callable[[], DailyBriefingSection],
             ]
         ] = [
-            (DailyBriefingSectionType.EMAILS, self._email_section),
+            (
+                DailyBriefingSectionType.EMAILS,
+                lambda: self._email_section(
+                    briefing_date=briefing_date,
+                    user_id=resolved_user_id,
+                ),
+            ),
             (
                 DailyBriefingSectionType.BIRTHDAYS,
                 lambda: self._birthday_section(
@@ -148,12 +157,64 @@ class DailyBriefingContextService:
                 summary=f"{self._fallback_title(section_type)} unavailable.",
             )
 
-    def _email_section(self) -> DailyBriefingSection:
+    def _email_section(
+        self,
+        *,
+        briefing_date: date,
+        user_id: int,
+    ) -> DailyBriefingSection:
+        emails = self.email_service.list_daily_briefing_messages(
+            received_after=self._start_of_day_aware(briefing_date),
+            received_before=self._end_of_day_aware(briefing_date),
+            limit=MAX_ITEMS_PER_SECTION,
+            user_id=user_id,
+        )
+
+        items = [
+            DailyBriefingSourceItem(
+                source_type=DailyBriefingSectionType.EMAILS,
+                source_id=email.id,
+                title=email.subject,
+                summary=(
+                    email.summary
+                    or email.snippet
+                    or email.importance_reason
+                ),
+                priority=self._email_priority(
+                    importance_score=email.importance_score,
+                    is_action_required=email.is_action_required,
+                ),
+                due_at=email.action_due_at,
+                url=email.email_url,
+                metadata={
+                    "email_account_id": email.email_account_id,
+                    "thread_id": email.thread_id,
+                    "sender_name": email.sender_name,
+                    "sender_email": email.sender_email,
+                    "received_at": email.received_at.isoformat(),
+                    "category": email.category,
+                    "category_confidence": email.category_confidence,
+                    "status": email.status,
+                    "importance_score": email.importance_score,
+                    "importance_reason": email.importance_reason,
+                    "is_action_required": email.is_action_required,
+                    "has_attachments": email.has_attachments,
+                    "attachment_count": email.attachment_count,
+                    "provider_labels": email.provider_labels or [],
+                },
+            )
+            for email in emails
+        ]
+
         return self._build_section(
             section_type=DailyBriefingSectionType.EMAILS,
             title="Important Emails",
-            items=[],
-            summary="Email intelligence is not connected yet.",
+            items=items,
+            summary=self._count_summary(
+                count=len(items),
+                singular="important email",
+                plural="important emails",
+            ),
         )
 
     def _birthday_section(
@@ -456,6 +517,23 @@ class DailyBriefingContextService:
 
         return DailyBriefingPriority.LOW
 
+    def _email_priority(
+        self,
+        *,
+        importance_score: int,
+        is_action_required: bool,
+    ) -> DailyBriefingPriority:
+        if is_action_required or importance_score >= 9:
+            return DailyBriefingPriority.URGENT
+
+        if importance_score >= 7:
+            return DailyBriefingPriority.HIGH
+
+        if importance_score >= 4:
+            return DailyBriefingPriority.MEDIUM
+
+        return DailyBriefingPriority.LOW
+
     def _normalize_priority(
         self,
         value: str | None,
@@ -512,3 +590,33 @@ class DailyBriefingContextService:
             time(23, 59, 59),
             tzinfo=UTC,
         ).replace(tzinfo=None)
+
+    def _start_of_day(
+        self,
+        value: date,
+    ) -> datetime:
+        return datetime.combine(
+            value,
+            time.min,
+            tzinfo=UTC,
+        ).replace(tzinfo=None)
+
+    def _start_of_day_aware(
+        self,
+        value: date,
+    ) -> datetime:
+        return datetime.combine(
+            value,
+            time.min,
+            tzinfo=UTC,
+        )
+
+    def _end_of_day_aware(
+        self,
+        value: date,
+    ) -> datetime:
+        return datetime.combine(
+            value,
+            time(23, 59, 59),
+            tzinfo=UTC,
+        )

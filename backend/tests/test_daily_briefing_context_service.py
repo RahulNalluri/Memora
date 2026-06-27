@@ -6,7 +6,14 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.db.base import Base
 from backend.app.db.init_db import seed_default_user
-from backend.app.db.models import Birthday, Reminder, Task, WatchlistItem
+from backend.app.db.models import (
+    Birthday,
+    EmailAccount,
+    EmailMessage,
+    Reminder,
+    Task,
+    WatchlistItem,
+)
 from backend.app.services.birthday import BirthdayService
 from backend.app.services.daily_briefing_context import (
     DailyBriefingContextService,
@@ -111,6 +118,91 @@ def test_context_includes_expected_sections(
         "tasks",
         "reminders",
         "watchlist",
+    ]
+
+
+def test_context_includes_important_emails(
+    db_session: Session,
+) -> None:
+    account = EmailAccount(
+        user_id=1,
+        provider="gmail",
+        email_address="rahul@example.com",
+        display_name="Rahul",
+    )
+    db_session.add(account)
+    db_session.commit()
+    db_session.refresh(account)
+
+    important_email = EmailMessage(
+        user_id=1,
+        email_account_id=account.id,
+        external_message_id="msg-important",
+        thread_id="thread-1",
+        subject="Internship confirmation needed",
+        sender_name="Careers Team",
+        sender_email="careers@example.com",
+        received_at=datetime(2026, 6, 25, 9, 30),
+        category="important",
+        category_confidence=0.95,
+        status="unread",
+        importance_score=9,
+        importance_reason="Sender asks for confirmation today.",
+        is_action_required=True,
+        action_due_at=datetime(2026, 6, 25, 18, 0),
+        summary="Reply is needed for internship confirmation.",
+        snippet="Please confirm your availability.",
+        email_url="https://mail.google.com/mail/u/0/#inbox/msg-important",
+        has_attachments=True,
+        attachment_count=1,
+        provider_labels=["INBOX", "IMPORTANT"],
+    )
+    spam_email = EmailMessage(
+        user_id=1,
+        email_account_id=account.id,
+        external_message_id="msg-spam",
+        subject="Promotion",
+        sender_email="promo@example.com",
+        received_at=datetime(2026, 6, 25, 10, 0),
+        category="spam",
+        status="unread",
+        importance_score=10,
+    )
+    db_session.add_all([important_email, spam_email])
+    db_session.commit()
+    db_session.refresh(important_email)
+
+    service = DailyBriefingContextService(
+        db=db_session,
+        habit_dashboard_service=FakeHabitDashboardService(),
+    )
+
+    sections = service.build_context(
+        briefing_date=date(2026, 6, 25),
+        user_id=1,
+        timezone="Asia/Kolkata",
+    )
+    email_section = sections[0]
+
+    assert email_section.section_type == "emails"
+    assert email_section.summary == "1 important email."
+    assert len(email_section.items) == 1
+    assert email_section.items[0].source_id == important_email.id
+    assert email_section.items[0].title == "Internship confirmation needed"
+    assert email_section.items[0].summary == (
+        "Reply is needed for internship confirmation."
+    )
+    assert email_section.items[0].priority == "urgent"
+    assert email_section.items[0].url == (
+        "https://mail.google.com/mail/u/0/#inbox/msg-important"
+    )
+    assert email_section.items[0].metadata["sender_email"] == (
+        "careers@example.com"
+    )
+    assert email_section.items[0].metadata["is_action_required"] is True
+    assert email_section.items[0].metadata["provider_labels"] == [
+        "INBOX",
+        "IMPORTANT",
     ]
 
 
