@@ -25,6 +25,8 @@ from backend.app.api.routes.birthdays import (
 from backend.app.api.routes.daily_briefings import (
     router as daily_briefings_router,
 )
+from backend.app.api.routes.emails import router as emails_router
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -71,6 +73,7 @@ app.include_router(notifications_router)
 app.include_router(habits_router)
 app.include_router(birthdays_router)
 app.include_router(daily_briefings_router)
+app.include_router(emails_router)
 
 
 @app.get("/health")

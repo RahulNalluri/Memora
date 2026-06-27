@@ -1,0 +1,466 @@
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.orm import Session
+
+from backend.app.db.session import get_db
+from backend.app.schemas.email import (
+    EmailAccountAction,
+    EmailAccountCreateRequest,
+    EmailAccountRead,
+    EmailAccountUpdateRequest,
+    EmailMessageAction,
+    EmailMessageCreateRequest,
+    EmailMessageRead,
+    EmailMessageUpdateRequest,
+)
+from backend.app.services.email import (
+    DuplicateEmailAccountError,
+    DuplicateEmailMessageError,
+    EmailAccountNotFoundError,
+    EmailMessageNotFoundError,
+    EmailService,
+    InvalidEmailAccountDataError,
+    InvalidEmailAccountStatusError,
+    InvalidEmailMessageCategoryError,
+    InvalidEmailMessageDataError,
+    InvalidEmailMessageStatusError,
+    InvalidEmailStateTransitionError,
+)
+
+
+router = APIRouter(prefix="/emails", tags=["emails"])
+
+
+@router.get("/accounts", response_model=list[EmailAccountRead])
+def list_email_accounts(
+    provider: str | None = None,
+    status_filter: str | None = Query(default=None, alias="status"),
+    include_archived: bool = False,
+    limit: int = Query(default=50, ge=1, le=100),
+    user_id: int = 1,
+    db: Session = Depends(get_db),
+) -> list[EmailAccountRead]:
+    email_service = EmailService(db=db)
+
+    try:
+        return email_service.list_accounts(
+            provider=provider,
+            status=status_filter,
+            include_archived=include_archived,
+            limit=limit,
+            user_id=user_id,
+        )
+    except InvalidEmailAccountStatusError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
+
+
+@router.post(
+    "/accounts",
+    response_model=EmailAccountRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_email_account(
+    request: EmailAccountCreateRequest,
+    user_id: int = 1,
+    db: Session = Depends(get_db),
+) -> EmailAccountRead:
+    email_service = EmailService(db=db)
+
+    try:
+        return email_service.create_account(
+            provider=request.provider,
+            email_address=request.email_address,
+            display_name=request.display_name,
+            sync_metadata=request.sync_metadata,
+            provider_metadata=request.provider_metadata,
+            user_id=user_id,
+        )
+    except InvalidEmailAccountDataError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
+    except DuplicateEmailAccountError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from error
+
+
+@router.patch("/accounts/{email_account_id}", response_model=EmailAccountRead)
+def update_email_account(
+    email_account_id: int,
+    request: EmailAccountUpdateRequest,
+    user_id: int = 1,
+    db: Session = Depends(get_db),
+) -> EmailAccountRead:
+    email_service = EmailService(db=db)
+
+    try:
+        if request.action == EmailAccountAction.PAUSE:
+            return email_service.pause_account(
+                email_account_id=email_account_id,
+                user_id=user_id,
+            )
+
+        if request.action == EmailAccountAction.RESUME:
+            return email_service.resume_account(
+                email_account_id=email_account_id,
+                user_id=user_id,
+            )
+
+        if request.action == EmailAccountAction.DISCONNECT:
+            return email_service.disconnect_account(
+                email_account_id=email_account_id,
+                user_id=user_id,
+            )
+
+        if request.action == EmailAccountAction.ARCHIVE:
+            return email_service.archive_account(
+                email_account_id=email_account_id,
+                user_id=user_id,
+            )
+
+        if request.action == EmailAccountAction.RESTORE:
+            return email_service.restore_account(
+                email_account_id=email_account_id,
+                user_id=user_id,
+            )
+
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported email account action: {request.action}",
+        )
+
+    except EmailAccountNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+    except InvalidEmailStateTransitionError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from error
+
+
+@router.get("/messages", response_model=list[EmailMessageRead])
+def list_email_messages(
+    email_account_id: int | None = Query(default=None, gt=0),
+    category: str | None = None,
+    status_filter: str | None = Query(default=None, alias="status"),
+    min_importance_score: int | None = Query(default=None, ge=0, le=10),
+    sender_email: str | None = None,
+    received_after: datetime | None = None,
+    received_before: datetime | None = None,
+    include_archived: bool = False,
+    limit: int = Query(default=50, ge=1, le=100),
+    user_id: int = 1,
+    db: Session = Depends(get_db),
+) -> list[EmailMessageRead]:
+    email_service = EmailService(db=db)
+
+    try:
+        return email_service.list_messages(
+            email_account_id=email_account_id,
+            category=category,
+            status=status_filter,
+            min_importance_score=min_importance_score,
+            sender_email=sender_email,
+            received_after=received_after,
+            received_before=received_before,
+            include_archived=include_archived,
+            limit=limit,
+            user_id=user_id,
+        )
+    except EmailAccountNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+    except (
+        InvalidEmailMessageCategoryError,
+        InvalidEmailMessageStatusError,
+        InvalidEmailMessageDataError,
+    ) as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
+
+
+@router.get("/messages/search", response_model=list[EmailMessageRead])
+def search_email_messages(
+    query: str = Query(min_length=1, max_length=500),
+    email_account_id: int | None = Query(default=None, gt=0),
+    categories: list[str] | None = Query(default=None),
+    min_importance_score: int | None = Query(default=None, ge=0, le=10),
+    received_after: datetime | None = None,
+    received_before: datetime | None = None,
+    include_archived: bool = False,
+    limit: int = Query(default=10, ge=1, le=50),
+    user_id: int = 1,
+    db: Session = Depends(get_db),
+) -> list[EmailMessageRead]:
+    email_service = EmailService(db=db)
+
+    try:
+        return email_service.search_messages(
+            query_text=query,
+            email_account_id=email_account_id,
+            categories=categories,
+            min_importance_score=min_importance_score,
+            received_after=received_after,
+            received_before=received_before,
+            include_archived=include_archived,
+            limit=limit,
+            user_id=user_id,
+        )
+    except EmailAccountNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+    except (
+        InvalidEmailMessageCategoryError,
+        InvalidEmailMessageDataError,
+    ) as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
+
+
+@router.get("/messages/daily-briefing", response_model=list[EmailMessageRead])
+def list_daily_briefing_email_messages(
+    received_after: datetime | None = None,
+    received_before: datetime | None = None,
+    limit: int = Query(default=10, ge=1, le=50),
+    user_id: int = 1,
+    db: Session = Depends(get_db),
+) -> list[EmailMessageRead]:
+    email_service = EmailService(db=db)
+
+    try:
+        return email_service.list_daily_briefing_messages(
+            received_after=received_after,
+            received_before=received_before,
+            limit=limit,
+            user_id=user_id,
+        )
+    except InvalidEmailMessageDataError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
+
+
+@router.get("/messages/thread/{thread_id}", response_model=list[EmailMessageRead])
+def list_email_thread_messages(
+    thread_id: str,
+    email_account_id: int | None = Query(default=None, gt=0),
+    include_archived: bool = False,
+    user_id: int = 1,
+    db: Session = Depends(get_db),
+) -> list[EmailMessageRead]:
+    email_service = EmailService(db=db)
+
+    try:
+        return email_service.list_thread_messages(
+            thread_id=thread_id,
+            email_account_id=email_account_id,
+            include_archived=include_archived,
+            user_id=user_id,
+        )
+    except EmailAccountNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+    except InvalidEmailMessageDataError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
+
+
+@router.post(
+    "/messages",
+    response_model=EmailMessageRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_email_message(
+    request: EmailMessageCreateRequest,
+    user_id: int = 1,
+    db: Session = Depends(get_db),
+) -> EmailMessageRead:
+    email_service = EmailService(db=db)
+
+    try:
+        return email_service.create_message(
+            email_account_id=request.email_account_id,
+            external_message_id=request.external_message_id,
+            subject=request.subject,
+            sender_email=request.sender_email,
+            received_at=request.received_at,
+            thread_id=request.thread_id,
+            sender_name=request.sender_name,
+            category=request.category,
+            category_confidence=request.category_confidence,
+            status=request.status,
+            importance_score=request.importance_score,
+            importance_reason=request.importance_reason,
+            is_action_required=request.is_action_required,
+            action_due_at=request.action_due_at,
+            summary=request.summary,
+            snippet=request.snippet,
+            email_url=request.email_url,
+            has_attachments=request.has_attachments,
+            attachment_count=request.attachment_count,
+            provider_labels=request.provider_labels,
+            email_metadata=request.email_metadata,
+            user_id=user_id,
+        )
+    except EmailAccountNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+    except InvalidEmailStateTransitionError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from error
+    except InvalidEmailMessageDataError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
+    except DuplicateEmailMessageError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from error
+
+
+@router.put("/messages", response_model=EmailMessageRead)
+def upsert_email_message(
+    request: EmailMessageCreateRequest,
+    user_id: int = 1,
+    db: Session = Depends(get_db),
+) -> EmailMessageRead:
+    email_service = EmailService(db=db)
+
+    try:
+        return email_service.upsert_message(
+            email_account_id=request.email_account_id,
+            external_message_id=request.external_message_id,
+            subject=request.subject,
+            sender_email=request.sender_email,
+            received_at=request.received_at,
+            thread_id=request.thread_id,
+            sender_name=request.sender_name,
+            category=request.category,
+            category_confidence=request.category_confidence,
+            status=request.status,
+            importance_score=request.importance_score,
+            importance_reason=request.importance_reason,
+            is_action_required=request.is_action_required,
+            action_due_at=request.action_due_at,
+            summary=request.summary,
+            snippet=request.snippet,
+            email_url=request.email_url,
+            has_attachments=request.has_attachments,
+            attachment_count=request.attachment_count,
+            provider_labels=request.provider_labels,
+            email_metadata=request.email_metadata,
+            user_id=user_id,
+        )
+    except EmailAccountNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+    except InvalidEmailStateTransitionError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from error
+    except InvalidEmailMessageDataError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
+
+
+@router.patch("/messages/{email_message_id}", response_model=EmailMessageRead)
+def update_email_message(
+    email_message_id: int,
+    request: EmailMessageUpdateRequest,
+    user_id: int = 1,
+    db: Session = Depends(get_db),
+) -> EmailMessageRead:
+    email_service = EmailService(db=db)
+
+    try:
+        if request.action == EmailMessageAction.MARK_READ:
+            return email_service.mark_message_read(
+                email_message_id=email_message_id,
+                user_id=user_id,
+            )
+
+        if request.action == EmailMessageAction.MARK_UNREAD:
+            return email_service.mark_message_unread(
+                email_message_id=email_message_id,
+                user_id=user_id,
+            )
+
+        if request.action == EmailMessageAction.ARCHIVE:
+            return email_service.archive_message(
+                email_message_id=email_message_id,
+                user_id=user_id,
+            )
+
+        if request.action == EmailMessageAction.RESTORE:
+            return email_service.restore_message(
+                email_message_id=email_message_id,
+                user_id=user_id,
+            )
+
+        if request.action == EmailMessageAction.MARK_IMPORTANT:
+            return email_service.mark_message_important(
+                email_message_id=email_message_id,
+                importance_reason=request.importance_reason,
+                user_id=user_id,
+            )
+
+        if request.action == EmailMessageAction.MARK_OTHER:
+            return email_service.mark_message_other(
+                email_message_id=email_message_id,
+                user_id=user_id,
+            )
+
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported email message action: {request.action}",
+        )
+
+    except EmailMessageNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+    except InvalidEmailStateTransitionError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from error
+    except InvalidEmailMessageDataError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error

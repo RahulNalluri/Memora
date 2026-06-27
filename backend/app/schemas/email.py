@@ -257,6 +257,7 @@ class EmailMessageBase(BaseModel, EmailMetadataValidatorMixin):
 
     has_attachments: bool = False
     attachment_count: int = Field(default=0, ge=0)
+    provider_labels: list[str] = Field(default_factory=list, max_length=100)
 
     email_metadata: dict[str, Any] | None = None
 
@@ -358,6 +359,22 @@ class EmailMessageBase(BaseModel, EmailMetadataValidatorMixin):
 
         cls.reject_sensitive_keys(value)
         return value
+
+    @field_validator("provider_labels")
+    @classmethod
+    def normalize_provider_labels(cls, values: list[str]) -> list[str]:
+        normalized_labels = []
+
+        for value in values:
+            label = value.strip()
+
+            if not label:
+                continue
+
+            if label not in normalized_labels:
+                normalized_labels.append(label)
+
+        return normalized_labels
 
     @model_validator(mode="after")
     def validate_message_state(self) -> Self:
@@ -546,6 +563,7 @@ class EmailMessageUpdateRequest(BaseModel):
     )
 
     action: EmailMessageAction
+    importance_reason: str | None = Field(default=None, max_length=500)
 
     @field_validator("action", mode="before")
     @classmethod
@@ -554,3 +572,15 @@ class EmailMessageUpdateRequest(BaseModel):
             return value.strip().lower()
 
         return value
+
+    @field_validator("importance_reason")
+    @classmethod
+    def normalize_importance_reason(
+        cls,
+        value: str | None,
+    ) -> str | None:
+        if value is None:
+            return None
+
+        reason = " ".join(value.split())
+        return reason or None
