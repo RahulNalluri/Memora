@@ -283,6 +283,134 @@ def test_upsert_message_creates_then_updates(db_session: Session) -> None:
     assert updated.importance_score == 8
 
 
+def test_bulk_upsert_messages_inserts_and_updates(
+    db_session: Session,
+) -> None:
+    service = EmailService(db=db_session)
+    account = create_account(service)
+    existing = create_message(
+        service,
+        email_account_id=account.id,
+        external_message_id="existing",
+        subject="Original subject",
+    )
+
+    result = service.bulk_upsert_messages(
+        email_account_id=account.id,
+        message_payloads=[
+            {
+                "external_message_id": "existing",
+                "subject": "Updated subject",
+                "sender_email": "careers@example.com",
+                "received_at": aware_datetime(),
+                "summary": "Updated summary",
+            },
+            {
+                "external_message_id": "new",
+                "subject": "New subject",
+                "sender_email": "new@example.com",
+                "received_at": aware_datetime(),
+                "provider_labels": ["INBOX", "INBOX", "WORK"],
+            },
+        ],
+        user_id=1,
+    )
+    updated = service.get_message(
+        email_message_id=existing.id,
+        user_id=1,
+    )
+    created = service.get_message_by_external_id(
+        email_account_id=account.id,
+        external_message_id="new",
+        user_id=1,
+    )
+
+    assert result.inserted_count == 1
+    assert result.updated_count == 1
+    assert result.failed_count == 0
+    assert updated is not None
+    assert updated.subject == "Updated subject"
+    assert updated.summary == "Updated summary"
+    assert created is not None
+    assert created.provider_labels == ["INBOX", "WORK"]
+
+
+def test_bulk_upsert_messages_skips_invalid_payloads(
+    db_session: Session,
+) -> None:
+    service = EmailService(db=db_session)
+    account = create_account(service)
+
+    result = service.bulk_upsert_messages(
+        email_account_id=account.id,
+        message_payloads=[
+            {
+                "external_message_id": "invalid",
+                "subject": "Invalid timestamp",
+                "sender_email": "sender@example.com",
+                "received_at": datetime(2026, 6, 27, 9, 30),
+            },
+            {
+                "external_message_id": "valid",
+                "subject": "Valid timestamp",
+                "sender_email": "sender@example.com",
+                "received_at": aware_datetime(),
+            },
+        ],
+        user_id=1,
+    )
+
+    assert result.inserted_count == 1
+    assert result.updated_count == 0
+    assert result.failed_count == 1
+    assert result.failures[0].external_message_id == "invalid"
+    assert (
+        service.get_message_by_external_id(
+            email_account_id=account.id,
+            external_message_id="valid",
+            user_id=1,
+        )
+        is not None
+    )
+
+
+def test_bulk_upsert_messages_handles_duplicate_payload_in_same_batch(
+    db_session: Session,
+) -> None:
+    service = EmailService(db=db_session)
+    account = create_account(service)
+
+    result = service.bulk_upsert_messages(
+        email_account_id=account.id,
+        message_payloads=[
+            {
+                "external_message_id": "same",
+                "subject": "First subject",
+                "sender_email": "sender@example.com",
+                "received_at": aware_datetime(),
+            },
+            {
+                "external_message_id": "same",
+                "subject": "Latest subject",
+                "sender_email": "sender@example.com",
+                "received_at": aware_datetime(),
+            },
+        ],
+        user_id=1,
+    )
+    message = service.get_message_by_external_id(
+        email_account_id=account.id,
+        external_message_id="same",
+        user_id=1,
+    )
+
+    assert result.inserted_count == 1
+    assert result.updated_count == 0
+    assert result.failed_count == 0
+    assert message is not None
+    assert message.subject == "Latest subject"
+
+
 def test_update_message_updates_metadata_and_labels(
     db_session: Session,
 ) -> None:

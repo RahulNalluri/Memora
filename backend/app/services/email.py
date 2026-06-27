@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -83,6 +84,28 @@ class InvalidEmailMessageCategoryError(EmailServiceError):
 
 class InvalidEmailStateTransitionError(EmailServiceError):
     pass
+
+
+@dataclass(slots=True)
+class BulkEmailUpsertFailure:
+    external_message_id: str | None
+    error_message: str
+
+
+@dataclass(slots=True)
+class BulkEmailUpsertResult:
+    inserted_count: int = 0
+    updated_count: int = 0
+    messages: list[EmailMessage] = field(default_factory=list)
+    failures: list[BulkEmailUpsertFailure] = field(default_factory=list)
+
+    @property
+    def failed_count(self) -> int:
+        return len(self.failures)
+
+    @property
+    def success_count(self) -> int:
+        return self.inserted_count + self.updated_count
 
 
 class EmailService:
@@ -387,6 +410,124 @@ class EmailService:
             email_metadata=kwargs.get("email_metadata"),
         )
 
+    def bulk_upsert_messages(
+        self,
+        *,
+        email_account_id: int,
+        message_payloads: list[dict[str, Any]],
+        user_id: int | None = None,
+    ) -> BulkEmailUpsertResult:
+        resolved_user_id = user_id or self.settings.default_user_id
+        account = self._get_required_account(
+            email_account_id=email_account_id,
+            user_id=resolved_user_id,
+        )
+
+        if account.status == "archived":
+            raise InvalidEmailStateTransitionError(
+                "Cannot add messages to an archived email account."
+            )
+
+        result = BulkEmailUpsertResult()
+
+        if not message_payloads:
+            return result
+
+        requests: list[EmailMessageCreateRequest] = []
+
+        for payload in message_payloads:
+            external_message_id = self._safe_external_message_id(payload)
+
+            try:
+                requests.append(
+                    self._build_message_create_request(
+                        email_account_id=email_account_id,
+                        **payload,
+                    )
+                )
+            except ValidationError as error:
+                result.failures.append(
+                    BulkEmailUpsertFailure(
+                        external_message_id=external_message_id,
+                        error_message=(
+                            f"Invalid email message data: {error}"
+                        ),
+                    )
+                )
+
+        if not requests:
+            return result
+
+        existing_messages = self._find_messages_by_external_ids(
+            email_account_id=email_account_id,
+            external_message_ids=[
+                request.external_message_id for request in requests
+            ],
+            user_id=resolved_user_id,
+        )
+
+        try:
+            staged_messages: dict[str, EmailMessage] = {}
+
+            for request in requests:
+                message = (
+                    staged_messages.get(request.external_message_id)
+                    or existing_messages.get(request.external_message_id)
+                )
+
+                if message is None:
+                    message = self._create_message_from_request(
+                        request=request,
+                        user_id=resolved_user_id,
+                    )
+                    self.db.add(message)
+                    staged_messages[request.external_message_id] = message
+                    result.inserted_count += 1
+                else:
+                    self._apply_message_request(
+                        message=message,
+                        request=request,
+                    )
+                    if request.external_message_id not in staged_messages:
+                        result.updated_count += 1
+
+                result.messages.append(message)
+
+            self.db.commit()
+
+            for message in result.messages:
+                self.db.refresh(message)
+
+            logger.info(
+                "Email messages bulk upserted",
+                extra={
+                    "email_account_id": email_account_id,
+                    "user_id": resolved_user_id,
+                    "inserted_count": result.inserted_count,
+                    "updated_count": result.updated_count,
+                    "failed_count": result.failed_count,
+                },
+            )
+
+            return result
+
+        except IntegrityError as error:
+            self.db.rollback()
+
+            if self._is_duplicate_message_error(error):
+                raise DuplicateEmailMessageError(
+                    "Email message already exists for this account."
+                ) from error
+
+            raise InvalidEmailMessageDataError(
+                "Email messages could not be bulk upserted because a "
+                "database constraint was violated."
+            ) from error
+
+        except Exception:
+            self.db.rollback()
+            raise
+
     def update_message(
         self,
         *,
@@ -474,37 +615,21 @@ class EmailService:
                 if email_metadata is not None
                 else message.email_metadata
             ),
+            "provider_labels": (
+                provider_labels
+                if provider_labels is not None
+                else message.provider_labels
+            ),
         }
 
         try:
-            request = EmailMessageCreateRequest(**updated_data)
+            request = self._build_message_create_request(**updated_data)
         except ValidationError as error:
             raise InvalidEmailMessageDataError(
                 f"Invalid email message data: {error}"
             ) from error
 
-        message.thread_id = request.thread_id
-        message.subject = request.subject
-        message.sender_name = request.sender_name
-        message.sender_email = request.sender_email
-        message.received_at = self._to_utc_naive(request.received_at)
-        message.category = request.category
-        message.category_confidence = request.category_confidence
-        message.status = request.status
-        message.importance_score = request.importance_score
-        message.importance_reason = request.importance_reason
-        message.is_action_required = request.is_action_required
-        message.action_due_at = self._to_utc_naive(request.action_due_at)
-        message.summary = request.summary
-        message.snippet = request.snippet
-        message.email_url = request.email_url
-        message.has_attachments = request.has_attachments
-        message.attachment_count = request.attachment_count
-
-        if provider_labels is not None:
-            message.provider_labels = list(provider_labels)
-
-        message.email_metadata = dict(request.email_metadata or {})
+        self._apply_message_request(message=message, request=request)
 
         return self._commit_message(message)
 
@@ -546,7 +671,7 @@ class EmailService:
             )
 
         try:
-            request = EmailMessageCreateRequest(
+            request = self._build_message_create_request(
                 email_account_id=email_account_id,
                 external_message_id=external_message_id,
                 thread_id=thread_id,
@@ -566,6 +691,7 @@ class EmailService:
                 email_url=email_url,
                 has_attachments=has_attachments,
                 attachment_count=attachment_count,
+                provider_labels=provider_labels or [],
                 email_metadata=email_metadata,
             )
         except ValidationError as error:
@@ -573,29 +699,9 @@ class EmailService:
                 f"Invalid email message data: {error}"
             ) from error
 
-        message = EmailMessage(
+        message = self._create_message_from_request(
+            request=request,
             user_id=resolved_user_id,
-            email_account_id=request.email_account_id,
-            external_message_id=request.external_message_id,
-            thread_id=request.thread_id,
-            subject=request.subject,
-            sender_name=request.sender_name,
-            sender_email=request.sender_email,
-            received_at=self._to_utc_naive(request.received_at),
-            category=request.category,
-            category_confidence=request.category_confidence,
-            status=request.status,
-            importance_score=request.importance_score,
-            importance_reason=request.importance_reason,
-            is_action_required=request.is_action_required,
-            action_due_at=self._to_utc_naive(request.action_due_at),
-            summary=request.summary,
-            snippet=request.snippet,
-            email_url=request.email_url,
-            has_attachments=request.has_attachments,
-            attachment_count=request.attachment_count,
-            provider_labels=list(provider_labels or []),
-            email_metadata=dict(request.email_metadata or {}),
         )
 
         try:
@@ -649,6 +755,82 @@ class EmailService:
             )
             .first()
         )
+
+    def get_message_by_external_id(
+        self,
+        *,
+        email_account_id: int,
+        external_message_id: str,
+        user_id: int | None = None,
+    ) -> EmailMessage | None:
+        return self._find_message(
+            email_account_id=email_account_id,
+            external_message_id=external_message_id,
+            user_id=user_id,
+        )
+
+    def _build_message_create_request(
+        self,
+        **data,
+    ) -> EmailMessageCreateRequest:
+        return EmailMessageCreateRequest(**data)
+
+    def _create_message_from_request(
+        self,
+        *,
+        request: EmailMessageCreateRequest,
+        user_id: int,
+    ) -> EmailMessage:
+        return EmailMessage(
+            user_id=user_id,
+            email_account_id=request.email_account_id,
+            external_message_id=request.external_message_id,
+            thread_id=request.thread_id,
+            subject=request.subject,
+            sender_name=request.sender_name,
+            sender_email=request.sender_email,
+            received_at=self._to_utc_naive(request.received_at),
+            category=request.category,
+            category_confidence=request.category_confidence,
+            status=request.status,
+            importance_score=request.importance_score,
+            importance_reason=request.importance_reason,
+            is_action_required=request.is_action_required,
+            action_due_at=self._to_utc_naive(request.action_due_at),
+            summary=request.summary,
+            snippet=request.snippet,
+            email_url=request.email_url,
+            has_attachments=request.has_attachments,
+            attachment_count=request.attachment_count,
+            provider_labels=list(request.provider_labels or []),
+            email_metadata=dict(request.email_metadata or {}),
+        )
+
+    def _apply_message_request(
+        self,
+        *,
+        message: EmailMessage,
+        request: EmailMessageCreateRequest,
+    ) -> None:
+        message.thread_id = request.thread_id
+        message.subject = request.subject
+        message.sender_name = request.sender_name
+        message.sender_email = request.sender_email
+        message.received_at = self._to_utc_naive(request.received_at)
+        message.category = request.category
+        message.category_confidence = request.category_confidence
+        message.status = request.status
+        message.importance_score = request.importance_score
+        message.importance_reason = request.importance_reason
+        message.is_action_required = request.is_action_required
+        message.action_due_at = self._to_utc_naive(request.action_due_at)
+        message.summary = request.summary
+        message.snippet = request.snippet
+        message.email_url = request.email_url
+        message.has_attachments = request.has_attachments
+        message.attachment_count = request.attachment_count
+        message.provider_labels = list(request.provider_labels or [])
+        message.email_metadata = dict(request.email_metadata or {})
 
     def list_messages(
         self,
@@ -1110,6 +1292,47 @@ class EmailService:
             )
             .first()
         )
+
+    def _find_messages_by_external_ids(
+        self,
+        *,
+        email_account_id: int,
+        external_message_ids: list[str],
+        user_id: int | None,
+    ) -> dict[str, EmailMessage]:
+        if not external_message_ids:
+            return {}
+
+        resolved_user_id = user_id or self.settings.default_user_id
+
+        messages = (
+            self.db.query(EmailMessage)
+            .filter(
+                EmailMessage.user_id == resolved_user_id,
+                EmailMessage.email_account_id == email_account_id,
+                EmailMessage.external_message_id.in_(
+                    list(dict.fromkeys(external_message_ids))
+                ),
+            )
+            .all()
+        )
+
+        return {
+            message.external_message_id: message
+            for message in messages
+        }
+
+    def _safe_external_message_id(
+        self,
+        payload: dict[str, Any],
+    ) -> str | None:
+        value = payload.get("external_message_id")
+
+        if value is None:
+            return None
+
+        normalized = str(value).strip()
+        return normalized or None
 
     def _count_messages(
         self,
