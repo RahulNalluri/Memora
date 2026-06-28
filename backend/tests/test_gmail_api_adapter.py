@@ -1,0 +1,199 @@
+import pytest
+
+from backend.app.services.email_sync import (
+    EmailProviderRetryableError,
+    EmailProviderSyncError,
+)
+from backend.app.services.gmail_api_adapter import (
+    GmailAPIAdapter,
+    GmailTransportError,
+)
+
+
+GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+
+
+class FakeEmailAccount:
+    id = 1
+    provider = "gmail"
+    email_address = "rahul@example.com"
+    provider_metadata = {
+        "gmail_scopes": [GMAIL_READONLY_SCOPE],
+    }
+
+
+class FakeGmailTransport:
+    def __init__(self) -> None:
+        self.list_requests = []
+        self.get_requests = []
+
+    def list_user_messages(
+        self,
+        *,
+        gmail_user_id,
+        page_token,
+        max_results,
+        query=None,
+    ):
+        self.list_requests.append(
+            {
+                "gmail_user_id": gmail_user_id,
+                "page_token": page_token,
+                "max_results": max_results,
+                "query": query,
+            }
+        )
+        return {"messages": [{"id": "msg-1"}]}
+
+    def get_user_message(
+        self,
+        *,
+        gmail_user_id,
+        message_id,
+    ):
+        self.get_requests.append(
+            {
+                "gmail_user_id": gmail_user_id,
+                "message_id": message_id,
+            }
+        )
+        return {"id": message_id}
+
+
+def test_adapter_requires_transport() -> None:
+    adapter = GmailAPIAdapter()
+
+    with pytest.raises(
+        EmailProviderSyncError,
+        match="Gmail auth is not configured",
+    ):
+        adapter.list_messages(
+            account=FakeEmailAccount(),
+            page_token=None,
+            max_results=10,
+        )
+
+
+def test_adapter_lists_messages_through_transport() -> None:
+    transport = FakeGmailTransport()
+    adapter = GmailAPIAdapter(transport=transport)
+
+    response = adapter.list_messages(
+        account=FakeEmailAccount(),
+        page_token="page-1",
+        max_results=25,
+        query="after:2026/06/27",
+    )
+
+    assert response == {"messages": [{"id": "msg-1"}]}
+    assert transport.list_requests == [
+        {
+            "gmail_user_id": "me",
+            "page_token": "page-1",
+            "max_results": 25,
+            "query": "after:2026/06/27",
+        }
+    ]
+
+
+def test_adapter_uses_gmail_user_id_from_provider_metadata() -> None:
+    class Account(FakeEmailAccount):
+        provider_metadata = {
+            "gmail_user_id": "primary",
+            "gmail_scopes": [GMAIL_READONLY_SCOPE],
+        }
+
+    transport = FakeGmailTransport()
+    adapter = GmailAPIAdapter(transport=transport)
+
+    adapter.get_message(
+        account=Account(),
+        message_id="msg-1",
+    )
+
+    assert transport.get_requests == [
+        {
+            "gmail_user_id": "primary",
+            "message_id": "msg-1",
+        }
+    ]
+
+
+def test_adapter_rejects_missing_required_scope() -> None:
+    class Account(FakeEmailAccount):
+        provider_metadata = {
+            "gmail_scopes": [],
+        }
+
+    adapter = GmailAPIAdapter(transport=FakeGmailTransport())
+
+    with pytest.raises(
+        EmailProviderSyncError,
+        match="missing required read-only scope",
+    ):
+        adapter.list_messages(
+            account=Account(),
+            page_token=None,
+            max_results=10,
+        )
+
+
+def test_adapter_can_disable_scope_validation() -> None:
+    class Account(FakeEmailAccount):
+        provider_metadata = {}
+
+    transport = FakeGmailTransport()
+    adapter = GmailAPIAdapter(
+        transport=transport,
+        validate_scopes=False,
+    )
+
+    response = adapter.list_messages(
+        account=Account(),
+        page_token=None,
+        max_results=10,
+    )
+
+    assert response == {"messages": [{"id": "msg-1"}]}
+
+
+def test_adapter_maps_retryable_transport_errors() -> None:
+    class FailingTransport(FakeGmailTransport):
+        def list_user_messages(self, **kwargs):
+            raise GmailTransportError(
+                "Gmail rate limited the request.",
+                status_code=429,
+                retry_after_seconds=3,
+            )
+
+    adapter = GmailAPIAdapter(transport=FailingTransport())
+
+    with pytest.raises(EmailProviderRetryableError) as error_info:
+        adapter.list_messages(
+            account=FakeEmailAccount(),
+            page_token=None,
+            max_results=10,
+        )
+
+    assert error_info.value.status_code == 429
+    assert error_info.value.retry_after_seconds == 3
+
+
+def test_adapter_maps_non_retryable_transport_errors() -> None:
+    class FailingTransport(FakeGmailTransport):
+        def get_user_message(self, **kwargs):
+            raise GmailTransportError(
+                "Gmail rejected the request.",
+                status_code=403,
+            )
+
+    adapter = GmailAPIAdapter(transport=FailingTransport())
+
+    with pytest.raises(
+        EmailProviderSyncError,
+        match="Gmail rejected the request.",
+    ):
+        adapter.get_message(
+            account=FakeEmailAccount(),
+            message_id="msg-1",
+        )

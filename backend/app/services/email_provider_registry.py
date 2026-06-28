@@ -5,6 +5,8 @@ from typing import Protocol
 
 from backend.app.db.models import EmailAccount
 from backend.app.services.email_sync import EmailProviderClient
+from backend.app.services.gmail_api_adapter import GmailAPIAdapter
+from backend.app.services.gmail_provider import GmailProviderClient
 
 
 EmailProviderFactory = Callable[[EmailAccount], EmailProviderClient]
@@ -41,9 +43,18 @@ class EmailProviderRegistry:
         *,
         providers: dict[str, EmailProviderFactory] | None = None,
         validators: dict[str, EmailProviderConfigValidator] | None = None,
+        gmail_api_adapter: GmailAPIAdapter | None = None,
     ) -> None:
         self._providers: dict[str, EmailProviderFactory] = {}
         self._validators: dict[str, EmailProviderConfigValidator] = {}
+
+        if gmail_api_adapter is not None:
+            self.register(
+                provider="gmail",
+                factory=lambda account: GmailProviderClient(
+                    api_client=gmail_api_adapter
+                ),
+            )
 
         for provider, factory in (providers or {}).items():
             self.register(provider=provider, factory=factory)

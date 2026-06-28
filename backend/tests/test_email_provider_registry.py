@@ -7,6 +7,8 @@ from backend.app.services.email_provider_registry import (
     UnsupportedEmailProviderError,
 )
 
+from backend.app.services.gmail_api_adapter import GmailAPIAdapter
+from backend.app.services.gmail_provider import GmailProviderClient
 
 class FakeEmailAccount:
     def __init__(
@@ -170,3 +172,23 @@ def test_registry_preserves_registry_errors_from_validator() -> None:
         match="OAuth token is missing.",
     ):
         registry.get_client(account=account)
+        
+def test_registry_can_register_gmail_adapter() -> None:
+    class FakeGmailTransport:
+        def list_user_messages(self, **kwargs):
+            return {"messages": []}
+
+        def get_user_message(self, **kwargs):
+            return {}
+
+    registry = EmailProviderRegistry(
+        gmail_api_adapter=GmailAPIAdapter(
+            transport=FakeGmailTransport()
+        )
+    )
+    account = FakeEmailAccount(provider="gmail")
+
+    client = registry.get_client(account=account)
+
+    assert isinstance(client, GmailProviderClient)
+    assert registry.registered_providers() == {"gmail"}
