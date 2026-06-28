@@ -13,6 +13,9 @@ from backend.app.schemas.email import (
     EmailMessageCreateRequest,
     EmailMessageRead,
     EmailMessageUpdateRequest,
+    EmailSyncFailureRead,
+    EmailSyncRequest,
+    EmailSyncResponse,
 )
 from backend.app.services.email import (
     DuplicateEmailAccountError,
@@ -27,9 +30,46 @@ from backend.app.services.email import (
     InvalidEmailMessageStatusError,
     InvalidEmailStateTransitionError,
 )
+from backend.app.services.email_provider_registry import (
+    EmailProviderRegistry,
+    EmailProviderUnavailableError,
+    UnsupportedEmailProviderError,
+)
+from backend.app.services.email_sync import (
+    EmailProviderSyncError,
+    EmailSyncAccountNotReadyError,
+    EmailSyncService,
+)
 
 
 router = APIRouter(prefix="/emails", tags=["emails"])
+
+
+def _build_email_sync_response(result) -> EmailSyncResponse:
+    return EmailSyncResponse(
+        email_account_id=result.email_account_id,
+        user_id=result.user_id,
+        started_at=result.started_at,
+        finished_at=result.finished_at,
+        total_messages=result.total_messages,
+        inserted_count=result.inserted_count,
+        updated_count=result.updated_count,
+        skipped_count=result.skipped_count,
+        failed_count=result.failed_count,
+        deleted_count=result.deleted_count,
+        page_count=result.page_count,
+        retry_count=result.retry_count,
+        next_page_token=result.next_page_token,
+        has_more_pages=result.next_page_token is not None,
+        completed_successfully=result.completed_successfully,
+        failures=[
+            EmailSyncFailureRead(
+                external_message_id=failure.external_message_id,
+                error_message=failure.error_message,
+            )
+            for failure in result.failed_messages
+        ],
+    )
 
 
 @router.get("/accounts", response_model=list[EmailAccountRead])
@@ -144,6 +184,71 @@ def update_email_account(
     except InvalidEmailStateTransitionError as error:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from error
+
+
+@router.post(
+    "/accounts/{email_account_id}/sync",
+    response_model=EmailSyncResponse,
+)
+def sync_email_account(
+    email_account_id: int,
+    request: EmailSyncRequest | None = None,
+    user_id: int = 1,
+    db: Session = Depends(get_db),
+) -> EmailSyncResponse:
+    sync_request = request or EmailSyncRequest()
+    email_service = EmailService(db=db)
+    account = email_service.get_account(
+        email_account_id=email_account_id,
+        user_id=user_id,
+    )
+
+    if account is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Email account not found: {email_account_id}",
+        )
+
+    provider_registry = EmailProviderRegistry()
+
+    try:
+        provider_client = provider_registry.get_client(account=account)
+        sync_service = EmailSyncService(
+            db=db,
+            email_service=email_service,
+        )
+        result = sync_service.sync_account(
+            email_account_id=email_account_id,
+            provider_client=provider_client,
+            user_id=user_id,
+            since=None if sync_request.force_full_sync else sync_request.since,
+            page_size=sync_request.page_size,
+            max_pages=sync_request.max_pages,
+            max_retries=sync_request.max_retries,
+        )
+
+        return _build_email_sync_response(result)
+
+    except EmailSyncAccountNotReadyError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from error
+    except EmailProviderUnavailableError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(error),
+        ) from error
+    except UnsupportedEmailProviderError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
+    except EmailProviderSyncError as error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
             detail=str(error),
         ) from error
 

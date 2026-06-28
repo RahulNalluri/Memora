@@ -584,3 +584,63 @@ class EmailMessageUpdateRequest(BaseModel):
 
         reason = " ".join(value.split())
         return reason or None
+
+class EmailSyncRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+
+    since: datetime | None = None
+    page_size: int = Field(default=100, ge=1, le=500)
+    max_pages: int = Field(default=10, ge=1, le=100)
+    max_retries: int = Field(default=3, ge=0, le=5)
+    force_full_sync: bool = False
+
+    @field_validator("since")
+    @classmethod
+    def validate_since_is_timezone_aware(
+        cls,
+        value: datetime | None,
+    ) -> datetime | None:
+        if value is None:
+            return None
+
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("since must be timezone-aware.")
+
+        return value
+
+
+class EmailSyncFailureRead(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+
+    external_message_id: str | None = None
+    error_message: str
+
+
+class EmailSyncResponse(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+
+    email_account_id: int
+    user_id: int
+    started_at: datetime
+    finished_at: datetime | None = None
+
+    total_messages: int
+    inserted_count: int
+    updated_count: int
+    skipped_count: int
+    failed_count: int
+    deleted_count: int
+    page_count: int
+    retry_count: int
+
+    next_page_token: str | None = None
+    has_more_pages: bool = False
+    completed_successfully: bool
+
+    failures: list[EmailSyncFailureRead] = Field(default_factory=list)
