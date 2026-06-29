@@ -95,7 +95,7 @@ export default function Home() {
               <TopStatus />
 
               <section className="flex flex-1 flex-col items-center justify-center py-10 text-center sm:py-14">
-                <div className="mb-8 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] px-6 py-4 shadow-surface">
+                <div className="mb-8">
                   <MemoraLogo size="large" />
                 </div>
 
@@ -137,7 +137,7 @@ export default function Home() {
 function LogoIntro() {
   return (
     <div className="memora-intro fixed inset-0 z-50 grid place-items-center bg-[var(--app-bg)]">
-      <div className="memora-intro-card rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] px-9 py-8 shadow-[0_28px_90px_rgba(0,0,0,0.52)]">
+      <div className="memora-intro-card rounded-[32px] px-4 py-4 shadow-[0_28px_90px_rgba(0,0,0,0.52)]">
         <MemoraLogo size="intro" />
       </div>
     </div>
@@ -375,14 +375,14 @@ function MemoraLogo({ size }: { size: "small" | "large" | "intro" }) {
 
   return (
     <div className={isIntro ? "text-center" : "flex items-center"}>
-      <div className="rounded-lg border border-[var(--logo-border)] bg-black px-3 py-2 shadow-lift">
+      <div className="memora-logo-frame">
         <Image
           src="/memora-logo.png"
           alt="Memora"
           width={imageWidth}
           height={imageHeight}
           priority
-          className={`h-auto ${imageClass}`}
+          className={`memora-logo-image h-auto ${imageClass}`}
         />
       </div>
       {isIntro ? (

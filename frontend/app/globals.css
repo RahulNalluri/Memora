@@ -28,10 +28,9 @@
   --accent: #91a18e;
   --brand-mark-bg: #f1ebd8;
   --brand-mark-text: #11161c;
-  --logo-bg: #171d25;
-  --logo-border: rgba(241, 235, 216, 0.22);
-  --logo-dot: #f1ebd8;
-  --logo-line: rgba(241, 235, 216, 0.58);
+  --logo-frame-bg: #11161c;
+  --logo-frame-border: rgba(241, 235, 216, 0.08);
+  --logo-frame-shadow: 0 18px 46px rgba(0, 0, 0, 0.26);
 }
 
 [data-theme="light"] {
@@ -52,10 +51,9 @@
   --accent: #526573;
   --brand-mark-bg: #11161c;
   --brand-mark-text: #f1ebd8;
-  --logo-bg: #11161c;
-  --logo-border: rgba(17, 22, 28, 0.2);
-  --logo-dot: #f1ebd8;
-  --logo-line: rgba(241, 235, 216, 0.6);
+  --logo-frame-bg: #11161c;
+  --logo-frame-border: rgba(17, 22, 28, 0.16);
+  --logo-frame-shadow: 0 18px 42px rgba(17, 22, 28, 0.2);
 }
 
 * {
@@ -97,6 +95,24 @@ textarea:focus-visible {
 
 ::selection {
   background: rgba(241, 235, 216, 0.22);
+}
+
+.memora-logo-frame {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--logo-frame-border);
+  border-radius: 999px;
+  background: var(--logo-frame-bg);
+  padding: 0.2rem 0.65rem;
+  box-shadow: var(--logo-frame-shadow);
+  overflow: hidden;
+}
+
+.memora-logo-image {
+  display: block;
+  mix-blend-mode: screen;
+  filter: brightness(1.1) contrast(1.08);
 }
 
 .memora-intro {
