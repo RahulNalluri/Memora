@@ -1,0 +1,56 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  --memora-ink: #11161c;
+  --memora-night: #171d25;
+  --memora-charcoal: #24323a;
+  --memora-slate: #526573;
+  --memora-mist: #dcd7c7;
+  --memora-paper: #f1ebd8;
+  --memora-sage: #91a18e;
+  --memora-amber: #c9a66b;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-height: 100%;
+  background: var(--memora-ink);
+}
+
+body {
+  min-height: 100vh;
+  margin: 0;
+  background:
+    radial-gradient(circle at 12% 8%, rgba(82, 101, 115, 0.18), transparent 34rem),
+    linear-gradient(135deg, #11161c 0%, #171d25 48%, #202932 100%);
+  color: var(--memora-mist);
+  font-family:
+    Inter,
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--memora-paper);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: rgba(241, 235, 216, 0.22);
+}
