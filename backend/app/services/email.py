@@ -212,6 +212,29 @@ class EmailService:
 
         return self._commit_account(account)
 
+    def update_account_connection_metadata(
+        self,
+        *,
+        email_account_id: int,
+        provider_metadata: dict[str, Any],
+        status: str = "active",
+        user_id: int | None = None,
+    ) -> EmailAccount:
+        account = self._get_required_account(
+            email_account_id=email_account_id,
+            user_id=user_id,
+        )
+
+        if status is not None:
+            account.status = self._normalize_account_status(status)
+
+        account.provider_metadata = dict(provider_metadata)
+
+        if account.status != "archived":
+            account.archived_at = None
+
+        return self._commit_account(account)
+
     def get_account(
         self,
         *,

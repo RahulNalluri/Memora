@@ -17,6 +17,10 @@ from backend.app.schemas.email import (
     EmailSyncRequest,
     EmailSyncResponse,
 )
+from backend.app.schemas.gmail_oauth import (
+    GmailOAuthCallbackResponse,
+    GmailOAuthConnectResponse,
+)
 from backend.app.services.email import (
     DuplicateEmailAccountError,
     DuplicateEmailMessageError,
@@ -39,6 +43,15 @@ from backend.app.services.email_sync import (
     EmailProviderSyncError,
     EmailSyncAccountNotReadyError,
     EmailSyncService,
+)
+from backend.app.services.gmail_oauth import (
+    GmailOAuthConfigError,
+    GmailOAuthError,
+    GmailOAuthService,
+    GmailOAuthStateError,
+    GmailOAuthTokenExchangeError,
+    GmailOAuthTokenStorageError,
+    GmailOAuthUserInfoError,
 )
 
 
@@ -70,6 +83,89 @@ def _build_email_sync_response(result) -> EmailSyncResponse:
             for failure in result.failed_messages
         ],
     )
+
+
+@router.get(
+    "/accounts/gmail/connect",
+    response_model=GmailOAuthConnectResponse,
+)
+def connect_gmail_account(
+    login_hint: str | None = None,
+    user_id: int = 1,
+    db: Session = Depends(get_db),
+) -> GmailOAuthConnectResponse:
+    oauth_service = GmailOAuthService(db=db)
+
+    try:
+        result = oauth_service.build_authorization_url(
+            user_id=user_id,
+            login_hint=login_hint,
+        )
+
+        return GmailOAuthConnectResponse(
+            authorization_url=result.authorization_url,
+            state=result.state,
+            expires_in_seconds=result.expires_in_seconds,
+        )
+
+    except GmailOAuthConfigError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(error),
+        ) from error
+
+
+@router.get(
+    "/accounts/gmail/callback",
+    response_model=GmailOAuthCallbackResponse,
+)
+def gmail_oauth_callback(
+    code: str,
+    state: str,
+    db: Session = Depends(get_db),
+) -> GmailOAuthCallbackResponse:
+    oauth_service = GmailOAuthService(db=db)
+
+    try:
+        result = oauth_service.handle_callback(
+            code=code,
+            state=state,
+        )
+
+        return GmailOAuthCallbackResponse(
+            email_account_id=result.account.id,
+            email_address=result.account.email_address,
+            token_persisted=result.token_persisted,
+        )
+
+    except GmailOAuthStateError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
+    except GmailOAuthConfigError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(error),
+        ) from error
+    except (
+        GmailOAuthTokenExchangeError,
+        GmailOAuthUserInfoError,
+    ) as error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(error),
+        ) from error
+    except GmailOAuthTokenStorageError as error:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(error),
+        ) from error
+    except GmailOAuthError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
 
 
 @router.get("/accounts", response_model=list[EmailAccountRead])

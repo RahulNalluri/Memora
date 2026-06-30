@@ -1,8 +1,9 @@
 from functools import lru_cache
+from typing import Annotated
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -50,6 +51,28 @@ class Settings(BaseSettings):
     llm_model: str = "google/gemma-4"
     llm_api_key: str | None = None
 
+    gmail_oauth_client_id: str | None = None
+    gmail_oauth_client_secret: str | None = None
+    gmail_oauth_redirect_uri: str = (
+        "http://127.0.0.1:8000/emails/accounts/gmail/callback"
+    )
+    gmail_oauth_scopes: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            "https://www.googleapis.com/auth/gmail.readonly",
+            "https://www.googleapis.com/auth/userinfo.email",
+        ]
+    )
+    gmail_oauth_token_url: str = "https://oauth2.googleapis.com/token"
+    gmail_oauth_authorize_url: str = (
+        "https://accounts.google.com/o/oauth2/v2/auth"
+    )
+    gmail_oauth_userinfo_url: str = (
+        "https://www.googleapis.com/oauth2/v2/userinfo"
+    )
+    gmail_oauth_persist_tokens: bool = False
+    gmail_oauth_token_dir: str = "./data/oauth_tokens"
+    gmail_oauth_token_encryption_key: str | None = None
+
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
 
     backend_cors_origins: list[str] = Field(
@@ -87,6 +110,21 @@ class Settings(BaseSettings):
                 origin.strip()
                 for origin in value.split(",")
                 if origin.strip()
+            ]
+
+        return value
+
+    @field_validator("gmail_oauth_scopes", mode="before")
+    @classmethod
+    def parse_gmail_oauth_scopes(
+        cls,
+        value: str | list[str],
+    ) -> list[str]:
+        if isinstance(value, str):
+            return [
+                scope.strip()
+                for scope in value.split(",")
+                if scope.strip()
             ]
 
         return value
