@@ -92,6 +92,36 @@ class GmailTokenBundle:
             id_token=str(id_token).strip() if id_token else None,
         )
 
+    @classmethod
+    def from_stored_payload(
+        cls,
+        payload: dict[str, Any],
+    ) -> "GmailTokenBundle":
+        return cls(
+            access_token=str(payload.get("access_token") or "").strip(),
+            refresh_token=(
+                str(payload.get("refresh_token")).strip()
+                if payload.get("refresh_token")
+                else None
+            ),
+            expires_in=payload.get("expires_in"),
+            scope=(
+                str(payload.get("scope")).strip()
+                if payload.get("scope")
+                else None
+            ),
+            token_type=(
+                str(payload.get("token_type")).strip()
+                if payload.get("token_type")
+                else None
+            ),
+            id_token=(
+                str(payload.get("id_token")).strip()
+                if payload.get("id_token")
+                else None
+            ),
+        )
+
 
 @dataclass(slots=True)
 class GmailOAuthUserInfo:
@@ -187,6 +217,40 @@ class GmailOAuthHTTPClient:
             ),
         )
 
+    def refresh_access_token(
+        self,
+        *,
+        refresh_token: str,
+    ) -> GmailTokenBundle:
+        self._require_config()
+
+        response = self.client.post(
+            self.settings.gmail_oauth_token_url,
+            data={
+                "client_id": self.settings.gmail_oauth_client_id,
+                "client_secret": self.settings.gmail_oauth_client_secret,
+                "refresh_token": refresh_token,
+                "grant_type": "refresh_token",
+            },
+            headers={
+                "Accept": "application/json",
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+        )
+
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as error:
+            raise GmailOAuthTokenExchangeError(
+                "Google OAuth token refresh failed: "
+                f"{error.response.status_code}"
+            ) from error
+
+        payload = response.json()
+        payload["refresh_token"] = payload.get("refresh_token") or refresh_token
+
+        return GmailTokenBundle.from_payload(payload)
+
     def close(self) -> None:
         self.client.close()
 
@@ -240,7 +304,7 @@ class LocalEncryptedGmailTokenVault:
         self,
         *,
         email_account_id: int,
-    ) -> dict[str, Any] | None:
+    ) -> GmailTokenBundle | None:
         if not self.settings.gmail_oauth_persist_tokens:
             return None
 
@@ -259,7 +323,9 @@ class LocalEncryptedGmailTokenVault:
                 "Stored Gmail OAuth token could not be decrypted."
             ) from error
 
-        return json.loads(decrypted.decode("utf-8"))
+        return GmailTokenBundle.from_stored_payload(
+            json.loads(decrypted.decode("utf-8"))
+        )
 
     def _fernet(self) -> Fernet:
         key = self.settings.gmail_oauth_token_encryption_key
@@ -388,7 +454,8 @@ class GmailOAuthService:
         token_bundle: GmailTokenBundle,
     ) -> EmailAccount:
         provider_metadata = {
-            "gmail_user_id": user_info.google_user_id or "me",
+            "gmail_user_id": "me",
+            "google_subject_id": user_info.google_user_id,
             "gmail_scopes": self._granted_scopes(token_bundle),
             "gmail_verified_email": user_info.verified_email,
             "oauth_connected_at": datetime.now(UTC).isoformat(),

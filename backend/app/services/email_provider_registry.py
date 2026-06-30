@@ -4,9 +4,11 @@ from collections.abc import Callable
 from typing import Protocol
 
 from backend.app.db.models import EmailAccount
+from backend.app.core.config import Settings, get_settings
 from backend.app.services.email_sync import EmailProviderClient
 from backend.app.services.gmail_api_adapter import GmailAPIAdapter
 from backend.app.services.gmail_provider import GmailProviderClient
+from backend.app.services.gmail_transport import GmailHTTPTransport
 
 
 EmailProviderFactory = Callable[[EmailAccount], EmailProviderClient]
@@ -44,9 +46,16 @@ class EmailProviderRegistry:
         providers: dict[str, EmailProviderFactory] | None = None,
         validators: dict[str, EmailProviderConfigValidator] | None = None,
         gmail_api_adapter: GmailAPIAdapter | None = None,
+        settings: Settings | None = None,
     ) -> None:
+        self.settings = settings or get_settings()
         self._providers: dict[str, EmailProviderFactory] = {}
         self._validators: dict[str, EmailProviderConfigValidator] = {}
+
+        if gmail_api_adapter is None and self.settings.gmail_oauth_persist_tokens:
+            gmail_api_adapter = GmailAPIAdapter(
+                transport=GmailHTTPTransport(settings=self.settings)
+            )
 
         if gmail_api_adapter is not None:
             self.register(

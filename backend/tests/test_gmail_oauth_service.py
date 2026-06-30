@@ -179,7 +179,8 @@ def test_callback_creates_gmail_account_without_storing_plain_tokens() -> None:
     assert token_vault.stored_account_id is None
     assert email_service.created_kwargs["provider"] == "gmail"
     provider_metadata = email_service.created_kwargs["provider_metadata"]
-    assert provider_metadata["gmail_user_id"] == "google-user-1"
+    assert provider_metadata["gmail_user_id"] == "me"
+    assert provider_metadata["google_subject_id"] == "google-user-1"
     assert provider_metadata["gmail_verified_email"] is True
     assert provider_metadata["oauth_storage"] == "not_persisted"
     assert "access_token" not in provider_metadata
@@ -271,7 +272,7 @@ def test_local_token_vault_encrypts_and_loads_tokens(tmp_path) -> None:
     assert token_file.exists()
     assert b"access" not in token_file.read_bytes()
 
-    payload = vault.load_tokens(email_account_id=1)
+    token_bundle = vault.load_tokens(email_account_id=1)
 
-    assert payload["access_token"] == "access"
-    assert payload["refresh_token"] == "refresh"
+    assert token_bundle.access_token == "access"
+    assert token_bundle.refresh_token == "refresh"

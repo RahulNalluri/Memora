@@ -119,6 +119,61 @@ def test_adapter_uses_gmail_user_id_from_provider_metadata() -> None:
     ]
 
 
+def test_adapter_prefers_account_aware_transport_methods() -> None:
+    class AccountAwareTransport(FakeGmailTransport):
+        def list_account_messages(
+            self,
+            *,
+            account,
+            gmail_user_id,
+            page_token,
+            max_results,
+            query=None,
+        ):
+            self.list_requests.append(
+                {
+                    "account_id": account.id,
+                    "gmail_user_id": gmail_user_id,
+                    "page_token": page_token,
+                    "max_results": max_results,
+                    "query": query,
+                }
+            )
+            return {"messages": [{"id": "msg-1"}]}
+
+        def get_account_message(
+            self,
+            *,
+            account,
+            gmail_user_id,
+            message_id,
+        ):
+            self.get_requests.append(
+                {
+                    "account_id": account.id,
+                    "gmail_user_id": gmail_user_id,
+                    "message_id": message_id,
+                }
+            )
+            return {"id": message_id}
+
+    transport = AccountAwareTransport()
+    adapter = GmailAPIAdapter(transport=transport)
+
+    adapter.list_messages(
+        account=FakeEmailAccount(),
+        page_token=None,
+        max_results=10,
+    )
+    adapter.get_message(
+        account=FakeEmailAccount(),
+        message_id="msg-1",
+    )
+
+    assert transport.list_requests[0]["account_id"] == 1
+    assert transport.get_requests[0]["account_id"] == 1
+
+
 def test_adapter_rejects_missing_required_scope() -> None:
     class Account(FakeEmailAccount):
         provider_metadata = {

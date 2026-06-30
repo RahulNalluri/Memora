@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
@@ -56,6 +56,31 @@ from backend.app.services.gmail_oauth import (
 
 
 router = APIRouter(prefix="/emails", tags=["emails"])
+
+
+def _with_utc_datetimes(value):
+    datetime_fields = (
+        "last_synced_at",
+        "created_at",
+        "updated_at",
+        "archived_at",
+        "received_at",
+        "action_due_at",
+    )
+
+    if isinstance(value, list):
+        return [_with_utc_datetimes(item) for item in value]
+
+    for field_name in datetime_fields:
+        field_value = getattr(value, field_name, None)
+
+        if (
+            isinstance(field_value, datetime)
+            and field_value.tzinfo is None
+        ):
+            setattr(value, field_name, field_value.replace(tzinfo=UTC))
+
+    return value
 
 
 def _build_email_sync_response(result) -> EmailSyncResponse:
@@ -180,12 +205,14 @@ def list_email_accounts(
     email_service = EmailService(db=db)
 
     try:
-        return email_service.list_accounts(
-            provider=provider,
-            status=status_filter,
-            include_archived=include_archived,
-            limit=limit,
-            user_id=user_id,
+        return _with_utc_datetimes(
+            email_service.list_accounts(
+                provider=provider,
+                status=status_filter,
+                include_archived=include_archived,
+                limit=limit,
+                user_id=user_id,
+            )
         )
     except InvalidEmailAccountStatusError as error:
         raise HTTPException(
@@ -207,13 +234,15 @@ def create_email_account(
     email_service = EmailService(db=db)
 
     try:
-        return email_service.create_account(
-            provider=request.provider,
-            email_address=request.email_address,
-            display_name=request.display_name,
-            sync_metadata=request.sync_metadata,
-            provider_metadata=request.provider_metadata,
-            user_id=user_id,
+        return _with_utc_datetimes(
+            email_service.create_account(
+                provider=request.provider,
+                email_address=request.email_address,
+                display_name=request.display_name,
+                sync_metadata=request.sync_metadata,
+                provider_metadata=request.provider_metadata,
+                user_id=user_id,
+            )
         )
     except InvalidEmailAccountDataError as error:
         raise HTTPException(
@@ -238,33 +267,43 @@ def update_email_account(
 
     try:
         if request.action == EmailAccountAction.PAUSE:
-            return email_service.pause_account(
-                email_account_id=email_account_id,
-                user_id=user_id,
+            return _with_utc_datetimes(
+                email_service.pause_account(
+                    email_account_id=email_account_id,
+                    user_id=user_id,
+                )
             )
 
         if request.action == EmailAccountAction.RESUME:
-            return email_service.resume_account(
-                email_account_id=email_account_id,
-                user_id=user_id,
+            return _with_utc_datetimes(
+                email_service.resume_account(
+                    email_account_id=email_account_id,
+                    user_id=user_id,
+                )
             )
 
         if request.action == EmailAccountAction.DISCONNECT:
-            return email_service.disconnect_account(
-                email_account_id=email_account_id,
-                user_id=user_id,
+            return _with_utc_datetimes(
+                email_service.disconnect_account(
+                    email_account_id=email_account_id,
+                    user_id=user_id,
+                )
             )
 
         if request.action == EmailAccountAction.ARCHIVE:
-            return email_service.archive_account(
-                email_account_id=email_account_id,
-                user_id=user_id,
+            return _with_utc_datetimes(
+                email_service.archive_account(
+                    email_account_id=email_account_id,
+                    user_id=user_id,
+                )
             )
 
         if request.action == EmailAccountAction.RESTORE:
-            return email_service.restore_account(
-                email_account_id=email_account_id,
-                user_id=user_id,
+            return _with_utc_datetimes(
+                email_service.restore_account(
+                    email_account_id=email_account_id,
+                    user_id=user_id,
+                )
             )
 
         raise HTTPException(
@@ -366,17 +405,19 @@ def list_email_messages(
     email_service = EmailService(db=db)
 
     try:
-        return email_service.list_messages(
-            email_account_id=email_account_id,
-            category=category,
-            status=status_filter,
-            min_importance_score=min_importance_score,
-            sender_email=sender_email,
-            received_after=received_after,
-            received_before=received_before,
-            include_archived=include_archived,
-            limit=limit,
-            user_id=user_id,
+        return _with_utc_datetimes(
+            email_service.list_messages(
+                email_account_id=email_account_id,
+                category=category,
+                status=status_filter,
+                min_importance_score=min_importance_score,
+                sender_email=sender_email,
+                received_after=received_after,
+                received_before=received_before,
+                include_archived=include_archived,
+                limit=limit,
+                user_id=user_id,
+            )
         )
     except EmailAccountNotFoundError as error:
         raise HTTPException(
@@ -410,16 +451,18 @@ def search_email_messages(
     email_service = EmailService(db=db)
 
     try:
-        return email_service.search_messages(
-            query_text=query,
-            email_account_id=email_account_id,
-            categories=categories,
-            min_importance_score=min_importance_score,
-            received_after=received_after,
-            received_before=received_before,
-            include_archived=include_archived,
-            limit=limit,
-            user_id=user_id,
+        return _with_utc_datetimes(
+            email_service.search_messages(
+                query_text=query,
+                email_account_id=email_account_id,
+                categories=categories,
+                min_importance_score=min_importance_score,
+                received_after=received_after,
+                received_before=received_before,
+                include_archived=include_archived,
+                limit=limit,
+                user_id=user_id,
+            )
         )
     except EmailAccountNotFoundError as error:
         raise HTTPException(
@@ -447,11 +490,13 @@ def list_daily_briefing_email_messages(
     email_service = EmailService(db=db)
 
     try:
-        return email_service.list_daily_briefing_messages(
-            received_after=received_after,
-            received_before=received_before,
-            limit=limit,
-            user_id=user_id,
+        return _with_utc_datetimes(
+            email_service.list_daily_briefing_messages(
+                received_after=received_after,
+                received_before=received_before,
+                limit=limit,
+                user_id=user_id,
+            )
         )
     except InvalidEmailMessageDataError as error:
         raise HTTPException(
@@ -471,11 +516,13 @@ def list_email_thread_messages(
     email_service = EmailService(db=db)
 
     try:
-        return email_service.list_thread_messages(
-            thread_id=thread_id,
-            email_account_id=email_account_id,
-            include_archived=include_archived,
-            user_id=user_id,
+        return _with_utc_datetimes(
+            email_service.list_thread_messages(
+                thread_id=thread_id,
+                email_account_id=email_account_id,
+                include_archived=include_archived,
+                user_id=user_id,
+            )
         )
     except EmailAccountNotFoundError as error:
         raise HTTPException(
@@ -502,29 +549,31 @@ def create_email_message(
     email_service = EmailService(db=db)
 
     try:
-        return email_service.create_message(
-            email_account_id=request.email_account_id,
-            external_message_id=request.external_message_id,
-            subject=request.subject,
-            sender_email=request.sender_email,
-            received_at=request.received_at,
-            thread_id=request.thread_id,
-            sender_name=request.sender_name,
-            category=request.category,
-            category_confidence=request.category_confidence,
-            status=request.status,
-            importance_score=request.importance_score,
-            importance_reason=request.importance_reason,
-            is_action_required=request.is_action_required,
-            action_due_at=request.action_due_at,
-            summary=request.summary,
-            snippet=request.snippet,
-            email_url=request.email_url,
-            has_attachments=request.has_attachments,
-            attachment_count=request.attachment_count,
-            provider_labels=request.provider_labels,
-            email_metadata=request.email_metadata,
-            user_id=user_id,
+        return _with_utc_datetimes(
+            email_service.create_message(
+                email_account_id=request.email_account_id,
+                external_message_id=request.external_message_id,
+                subject=request.subject,
+                sender_email=request.sender_email,
+                received_at=request.received_at,
+                thread_id=request.thread_id,
+                sender_name=request.sender_name,
+                category=request.category,
+                category_confidence=request.category_confidence,
+                status=request.status,
+                importance_score=request.importance_score,
+                importance_reason=request.importance_reason,
+                is_action_required=request.is_action_required,
+                action_due_at=request.action_due_at,
+                summary=request.summary,
+                snippet=request.snippet,
+                email_url=request.email_url,
+                has_attachments=request.has_attachments,
+                attachment_count=request.attachment_count,
+                provider_labels=request.provider_labels,
+                email_metadata=request.email_metadata,
+                user_id=user_id,
+            )
         )
     except EmailAccountNotFoundError as error:
         raise HTTPException(
@@ -557,29 +606,31 @@ def upsert_email_message(
     email_service = EmailService(db=db)
 
     try:
-        return email_service.upsert_message(
-            email_account_id=request.email_account_id,
-            external_message_id=request.external_message_id,
-            subject=request.subject,
-            sender_email=request.sender_email,
-            received_at=request.received_at,
-            thread_id=request.thread_id,
-            sender_name=request.sender_name,
-            category=request.category,
-            category_confidence=request.category_confidence,
-            status=request.status,
-            importance_score=request.importance_score,
-            importance_reason=request.importance_reason,
-            is_action_required=request.is_action_required,
-            action_due_at=request.action_due_at,
-            summary=request.summary,
-            snippet=request.snippet,
-            email_url=request.email_url,
-            has_attachments=request.has_attachments,
-            attachment_count=request.attachment_count,
-            provider_labels=request.provider_labels,
-            email_metadata=request.email_metadata,
-            user_id=user_id,
+        return _with_utc_datetimes(
+            email_service.upsert_message(
+                email_account_id=request.email_account_id,
+                external_message_id=request.external_message_id,
+                subject=request.subject,
+                sender_email=request.sender_email,
+                received_at=request.received_at,
+                thread_id=request.thread_id,
+                sender_name=request.sender_name,
+                category=request.category,
+                category_confidence=request.category_confidence,
+                status=request.status,
+                importance_score=request.importance_score,
+                importance_reason=request.importance_reason,
+                is_action_required=request.is_action_required,
+                action_due_at=request.action_due_at,
+                summary=request.summary,
+                snippet=request.snippet,
+                email_url=request.email_url,
+                has_attachments=request.has_attachments,
+                attachment_count=request.attachment_count,
+                provider_labels=request.provider_labels,
+                email_metadata=request.email_metadata,
+                user_id=user_id,
+            )
         )
     except EmailAccountNotFoundError as error:
         raise HTTPException(
@@ -609,40 +660,52 @@ def update_email_message(
 
     try:
         if request.action == EmailMessageAction.MARK_READ:
-            return email_service.mark_message_read(
-                email_message_id=email_message_id,
-                user_id=user_id,
+            return _with_utc_datetimes(
+                email_service.mark_message_read(
+                    email_message_id=email_message_id,
+                    user_id=user_id,
+                )
             )
 
         if request.action == EmailMessageAction.MARK_UNREAD:
-            return email_service.mark_message_unread(
-                email_message_id=email_message_id,
-                user_id=user_id,
+            return _with_utc_datetimes(
+                email_service.mark_message_unread(
+                    email_message_id=email_message_id,
+                    user_id=user_id,
+                )
             )
 
         if request.action == EmailMessageAction.ARCHIVE:
-            return email_service.archive_message(
-                email_message_id=email_message_id,
-                user_id=user_id,
+            return _with_utc_datetimes(
+                email_service.archive_message(
+                    email_message_id=email_message_id,
+                    user_id=user_id,
+                )
             )
 
         if request.action == EmailMessageAction.RESTORE:
-            return email_service.restore_message(
-                email_message_id=email_message_id,
-                user_id=user_id,
+            return _with_utc_datetimes(
+                email_service.restore_message(
+                    email_message_id=email_message_id,
+                    user_id=user_id,
+                )
             )
 
         if request.action == EmailMessageAction.MARK_IMPORTANT:
-            return email_service.mark_message_important(
-                email_message_id=email_message_id,
-                importance_reason=request.importance_reason,
-                user_id=user_id,
+            return _with_utc_datetimes(
+                email_service.mark_message_important(
+                    email_message_id=email_message_id,
+                    importance_reason=request.importance_reason,
+                    user_id=user_id,
+                )
             )
 
         if request.action == EmailMessageAction.MARK_OTHER:
-            return email_service.mark_message_other(
-                email_message_id=email_message_id,
-                user_id=user_id,
+            return _with_utc_datetimes(
+                email_service.mark_message_other(
+                    email_message_id=email_message_id,
+                    user_id=user_id,
+                )
             )
 
         raise HTTPException(

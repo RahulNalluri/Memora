@@ -81,6 +81,15 @@ class GmailAPIAdapter:
         gmail_user_id = self._gmail_user_id(account)
 
         try:
+            if hasattr(transport, "list_account_messages"):
+                return transport.list_account_messages(
+                    account=account,
+                    gmail_user_id=gmail_user_id,
+                    page_token=page_token,
+                    max_results=max_results,
+                    query=query,
+                )
+
             return transport.list_user_messages(
                 gmail_user_id=gmail_user_id,
                 page_token=page_token,
@@ -110,6 +119,13 @@ class GmailAPIAdapter:
         gmail_user_id = self._gmail_user_id(account)
 
         try:
+            if hasattr(transport, "get_account_message"):
+                return transport.get_account_message(
+                    account=account,
+                    gmail_user_id=gmail_user_id,
+                    message_id=message_id,
+                )
+
             return transport.get_user_message(
                 gmail_user_id=gmail_user_id,
                 message_id=message_id,
