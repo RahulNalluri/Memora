@@ -4,56 +4,64 @@
 
 :root {
   color-scheme: dark;
-  --memora-ink: #11161c;
-  --memora-night: #171d25;
-  --memora-charcoal: #24323a;
-  --memora-slate: #526573;
-  --memora-mist: #dcd7c7;
-  --memora-paper: #f1ebd8;
-  --memora-sage: #91a18e;
-  --memora-amber: #c9a66b;
-  --app-bg: #11161c;
-  --sidebar-bg: rgba(0, 0, 0, 0.28);
-  --surface: #171d25;
-  --surface-soft: rgba(255, 255, 255, 0.045);
-  --surface-hover: rgba(255, 255, 255, 0.075);
-  --composer-bg: #20252b;
-  --border-soft: rgba(255, 255, 255, 0.1);
-  --text-strong: #f1ebd8;
-  --text-primary: #dcd7c7;
-  --text-secondary: rgba(220, 215, 199, 0.78);
-  --text-muted: #526573;
-  --active-bg: #f1ebd8;
-  --active-text: #11161c;
-  --accent: #91a18e;
-  --brand-mark-bg: #f1ebd8;
-  --brand-mark-text: #11161c;
-  --logo-frame-bg: #11161c;
-  --logo-frame-border: rgba(241, 235, 216, 0.08);
-  --logo-frame-shadow: 0 18px 46px rgba(0, 0, 0, 0.26);
+  --memora-ink: #03070a;
+  --memora-night: #071014;
+  --memora-charcoal: #17262c;
+  --memora-slate: #557078;
+  --memora-mist: #afc5c9;
+  --memora-paper: #e4eef0;
+  --memora-sage: #8ba7aa;
+  --memora-amber: #d8d4c7;
+  --app-bg: #03070a;
+  --sidebar-bg: rgba(3, 7, 10, 0.54);
+  --surface: rgba(5, 12, 15, 0.62);
+  --surface-soft: rgba(226, 240, 242, 0.07);
+  --surface-hover: rgba(226, 240, 242, 0.12);
+  --composer-bg: rgba(8, 17, 20, 0.68);
+  --border-soft: rgba(210, 232, 235, 0.13);
+  --text-strong: #edf7f8;
+  --text-primary: #cfe1e4;
+  --text-secondary: rgba(207, 225, 228, 0.78);
+  --text-muted: rgba(175, 197, 201, 0.6);
+  --active-bg: #dcebed;
+  --active-text: #061012;
+  --send-bg: #dcebed;
+  --send-text: #061012;
+  --accent: #a9c6ca;
+  --brand-mark-bg: #dcebed;
+  --brand-mark-text: #061012;
+  --logo-frame-bg: transparent;
+  --logo-frame-border: transparent;
+  --logo-frame-shadow: none;
+  --page-overlay: rgba(2, 5, 7, 0.2);
+  --page-vignette: rgba(0, 0, 0, 0.48);
 }
 
 [data-theme="light"] {
   color-scheme: light;
-  --app-bg: #f1ebd8;
-  --sidebar-bg: rgba(220, 215, 199, 0.72);
-  --surface: #fff9e8;
-  --surface-soft: rgba(17, 22, 28, 0.055);
-  --surface-hover: rgba(17, 22, 28, 0.09);
-  --composer-bg: #fff9e8;
-  --border-soft: rgba(17, 22, 28, 0.12);
-  --text-strong: #11161c;
-  --text-primary: #24323a;
-  --text-secondary: rgba(36, 50, 58, 0.78);
-  --text-muted: #526573;
-  --active-bg: #11161c;
-  --active-text: #f1ebd8;
-  --accent: #526573;
-  --brand-mark-bg: #11161c;
-  --brand-mark-text: #f1ebd8;
-  --logo-frame-bg: #11161c;
-  --logo-frame-border: rgba(17, 22, 28, 0.16);
-  --logo-frame-shadow: 0 18px 42px rgba(17, 22, 28, 0.2);
+  --app-bg: #dbe9eb;
+  --sidebar-bg: rgba(122, 149, 156, 0.56);
+  --surface: rgba(248, 253, 253, 0.56);
+  --surface-soft: rgba(248, 253, 253, 0.48);
+  --surface-hover: rgba(248, 253, 253, 0.72);
+  --composer-bg: rgba(248, 253, 253, 0.68);
+  --border-soft: rgba(35, 70, 78, 0.14);
+  --text-strong: #173238;
+  --text-primary: #2f4d55;
+  --text-secondary: rgba(47, 77, 85, 0.72);
+  --text-muted: rgba(47, 77, 85, 0.52);
+  --active-bg: rgba(235, 247, 248, 0.78);
+  --active-text: #1e434b;
+  --send-bg: #315b64;
+  --send-text: #f0f9fa;
+  --accent: #537881;
+  --brand-mark-bg: rgba(235, 247, 248, 0.7);
+  --brand-mark-text: #1e434b;
+  --logo-frame-bg: transparent;
+  --logo-frame-border: transparent;
+  --logo-frame-shadow: none;
+  --page-overlay: rgba(226, 241, 243, 0.34);
+  --page-vignette: rgba(245, 251, 252, 0.16);
 }
 
 * {
@@ -78,6 +86,57 @@ body {
     BlinkMacSystemFont,
     "Segoe UI",
     sans-serif;
+  overflow: hidden;
+}
+
+.memora-app-shell {
+  position: relative;
+  isolation: isolate;
+}
+
+.memora-app-shell::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  background-image: url("/memora-atmosphere-bg.png");
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+  transform: scale(1.02);
+}
+
+.memora-app-shell::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(135deg, var(--page-vignette) 0%, transparent 38%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.2), var(--page-overlay));
+  pointer-events: none;
+}
+
+.memora-app-shell[data-theme="light"]::before {
+  filter: brightness(1.08) saturate(0.82) contrast(0.96);
+  opacity: 0.86;
+}
+
+.memora-app-shell[data-theme="light"]::after {
+  background:
+    linear-gradient(
+      90deg,
+      rgba(92, 121, 129, 0.2) 0%,
+      rgba(226, 241, 243, 0.08) 20%,
+      transparent 42%
+    ),
+    radial-gradient(
+      circle at 72% 18%,
+      rgba(247, 252, 253, 0.28),
+      transparent 34%
+    ),
+    linear-gradient(135deg, var(--page-vignette) 0%, transparent 42%),
+    linear-gradient(180deg, rgba(245, 251, 252, 0.18), var(--page-overlay));
 }
 
 button,
@@ -104,15 +163,48 @@ textarea:focus-visible {
   border: 1px solid var(--logo-frame-border);
   border-radius: 999px;
   background: var(--logo-frame-bg);
-  padding: 0.2rem 0.65rem;
+  padding: 0;
   box-shadow: var(--logo-frame-shadow);
   overflow: hidden;
+  backdrop-filter: blur(18px);
 }
 
 .memora-logo-image {
   display: block;
   mix-blend-mode: screen;
   filter: brightness(1.1) contrast(1.08);
+}
+
+.memora-app-shell[data-theme="light"] .memora-logo-image {
+  mix-blend-mode: multiply;
+  filter:
+    brightness(0)
+    saturate(100%)
+    invert(9%)
+    sepia(22%)
+    saturate(956%)
+    hue-rotate(148deg)
+    brightness(92%)
+    contrast(92%)
+    opacity(0.72);
+}
+
+.memora-app-shell[data-theme="light"] .memora-logo-frame {
+  backdrop-filter: none;
+}
+
+.memora-app-shell[data-theme="light"] h1,
+.memora-app-shell[data-theme="light"] nav button,
+.memora-app-shell[data-theme="light"] textarea,
+.memora-app-shell[data-theme="light"] textarea::placeholder,
+.memora-app-shell[data-theme="light"] section button,
+.memora-app-shell[data-theme="light"] section p,
+.memora-app-shell[data-theme="light"] .shadow-surface {
+  font-weight: 600;
+}
+
+.memora-app-shell[data-theme="light"] h1 {
+  font-weight: 700;
 }
 
 .memora-intro {

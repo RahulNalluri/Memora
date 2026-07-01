@@ -76,11 +76,11 @@ export default function Home() {
   return (
     <main
       data-theme={theme}
-      className="min-h-screen overflow-hidden bg-[var(--app-bg)] text-[var(--text-primary)] transition-colors duration-300"
+      className="memora-app-shell min-h-screen overflow-x-hidden bg-[var(--app-bg)] text-[var(--text-primary)] transition-colors duration-300 lg:h-screen lg:overflow-hidden"
     >
       {showIntro ? <LogoIntro /> : null}
 
-      <div className="flex min-h-screen">
+      <div className="relative z-10 flex min-h-screen lg:h-screen lg:overflow-hidden">
         <Sidebar theme={theme} nextTheme={nextTheme} setTheme={setTheme} />
 
         <section className="flex min-w-0 flex-1 flex-col">
@@ -90,22 +90,20 @@ export default function Home() {
             setTheme={setTheme}
           />
 
-          <div className="flex flex-1 flex-col px-4 pb-4 pt-5 sm:px-6 lg:px-8">
+          <div className="flex min-h-0 flex-1 flex-col px-4 pb-4 pt-5 sm:px-6 lg:px-8">
             <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col">
-              <TopStatus />
-
-              <section className="flex flex-1 flex-col items-center justify-center py-10 text-center sm:py-14">
-                <div className="mb-8">
+              <section className="flex min-h-0 flex-1 flex-col items-center justify-center py-8 text-center sm:py-10">
+                <div className="mb-7">
                   <MemoraLogo size="large" />
                 </div>
 
                 <p className="text-sm font-medium uppercase tracking-[0.18em] text-[var(--accent)]">
-                  Personal AI Operating System
+                  Personal Assistant 
                 </p>
                 <h1 className="mt-4 max-w-3xl text-3xl font-semibold leading-tight text-[var(--text-strong)] sm:text-5xl">
                   Ready when you are.
                 </h1>
-                <p className="mt-4 max-w-2xl text-sm leading-6 text-[var(--text-muted)] sm:text-base">
+                <p className="mt-3 max-w-2xl text-sm leading-6 text-[var(--text-muted)] sm:text-base">
                   Ask Memora to remember, retrieve, schedule, summarize, track,
                   or brief your day.
                 </p>
@@ -117,7 +115,7 @@ export default function Home() {
                     <button
                       key={action}
                       type="button"
-                      className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 py-2 text-sm text-[var(--text-primary)] transition hover:border-[var(--accent)] hover:bg-[var(--surface-hover)]"
+                      className="rounded-full border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 py-2 text-sm text-[var(--text-primary)] transition hover:border-[var(--accent)] hover:bg-[var(--surface-hover)]"
                     >
                       {action}
                     </button>
@@ -136,8 +134,8 @@ export default function Home() {
 
 function LogoIntro() {
   return (
-    <div className="memora-intro fixed inset-0 z-50 grid place-items-center bg-[var(--app-bg)]">
-      <div className="memora-intro-card rounded-[32px] px-4 py-4 shadow-[0_28px_90px_rgba(0,0,0,0.52)]">
+    <div className="memora-intro memora-app-shell fixed inset-0 z-50 grid place-items-center bg-[var(--app-bg)]">
+      <div className="memora-intro-card px-4 py-4">
         <MemoraLogo size="intro" />
       </div>
     </div>
@@ -154,7 +152,7 @@ function Sidebar({
   setTheme: (theme: ThemeMode) => void;
 }) {
   return (
-    <aside className="hidden h-screen w-[296px] shrink-0 flex-col border-r border-[var(--border-soft)] bg-[var(--sidebar-bg)] px-4 py-5 backdrop-blur-xl lg:flex">
+    <aside className="hidden h-screen w-[296px] shrink-0 flex-col border-r border-[var(--border-soft)] bg-[var(--sidebar-bg)] px-4 py-5 backdrop-blur-2xl lg:flex">
       <div className="flex items-center justify-between px-2">
         <MemoraLogo size="small" />
         <ThemeToggle
@@ -198,7 +196,7 @@ function Sidebar({
         </div>
       </div>
 
-      <div className="mt-5 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-3">
+      <div className="mt-5 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-3 shadow-surface">
         <div className="flex items-center gap-3">
           <div className="grid h-9 w-9 place-items-center rounded-lg bg-[var(--brand-mark-bg)] text-sm font-semibold text-[var(--brand-mark-text)]">
             M
@@ -228,7 +226,7 @@ function MobileHeader({
   setTheme: (theme: ThemeMode) => void;
 }) {
   return (
-    <header className="sticky top-0 z-30 border-b border-[var(--border-soft)] bg-[var(--app-bg)]/92 px-4 py-3 backdrop-blur lg:hidden">
+    <header className="sticky top-0 z-30 border-b border-[var(--border-soft)] bg-[var(--sidebar-bg)] px-4 py-3 backdrop-blur-2xl lg:hidden">
       <div className="flex items-center justify-between">
         <button
           type="button"
@@ -257,34 +255,10 @@ function MobileHeader({
   );
 }
 
-function TopStatus() {
-  return (
-    <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 py-3 shadow-surface sm:px-4">
-      <div className="flex h-10 items-center gap-2 rounded-lg bg-[var(--surface)] px-3 text-sm text-[var(--text-secondary)]">
-        <Sparkles className="h-4 w-4 text-[var(--accent)]" />
-        <span>Current chat session</span>
-      </div>
-
-      <div className="hidden items-center gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text-muted)] md:flex">
-        Memory, email, habits, reminders, and briefings are available from the
-        side menu.
-      </div>
-
-      <button
-        type="button"
-        className="flex h-10 items-center gap-2 rounded-lg bg-[var(--active-bg)] px-3 text-sm font-medium text-[var(--active-text)]"
-      >
-        <CalendarClock className="h-4 w-4" />
-        <span className="hidden sm:inline">Open briefing</span>
-      </button>
-    </div>
-  );
-}
-
 function ChatComposer() {
   return (
     <form className="mt-8 w-full max-w-3xl" action="#">
-      <div className="rounded-[28px] border border-[var(--border-soft)] bg-[var(--composer-bg)] p-2 shadow-[0_22px_70px_rgba(0,0,0,0.28)]">
+      <div className="rounded-[28px] border border-[var(--border-soft)] bg-[var(--composer-bg)] p-2 shadow-[0_22px_80px_rgba(0,0,0,0.38)] backdrop-blur-2xl">
         <div className="flex items-end gap-2">
           <button
             type="button"
@@ -309,7 +283,7 @@ function ChatComposer() {
           <button
             type="submit"
             aria-label="Send message"
-            className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--active-bg)] text-[var(--active-text)] transition hover:opacity-90"
+            className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--send-bg)] text-[var(--send-text)] transition hover:opacity-90"
           >
             <Send className="h-5 w-5" />
           </button>
@@ -325,7 +299,7 @@ function FocusStrip() {
       {focusItems.map((item) => (
         <div
           key={item.label}
-          className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface"
+          className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl"
         >
           <div className="flex items-center justify-between">
             <item.icon className="h-4 w-4 text-[var(--accent)]" />
@@ -377,7 +351,7 @@ function MemoraLogo({ size }: { size: "small" | "large" | "intro" }) {
     <div className={isIntro ? "text-center" : "flex items-center"}>
       <div className="memora-logo-frame">
         <Image
-          src="/memora-logo.png"
+          src="/memora-logo-transparent.png"
           alt="Memora"
           width={imageWidth}
           height={imageHeight}
