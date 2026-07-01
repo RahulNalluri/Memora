@@ -13,6 +13,7 @@ from backend.app.schemas.email import (
     EmailMessageCreateRequest,
     EmailMessageRead,
     EmailMessageUpdateRequest,
+    EmailStatsRead,
     EmailSyncFailureRead,
     EmailSyncRequest,
     EmailSyncResponse,
@@ -20,6 +21,8 @@ from backend.app.schemas.email import (
 from backend.app.schemas.gmail_oauth import (
     GmailOAuthCallbackResponse,
     GmailOAuthConnectResponse,
+    GmailOAuthDisconnectRequest,
+    GmailOAuthDisconnectResponse,
 )
 from backend.app.services.email import (
     DuplicateEmailAccountError,
@@ -50,6 +53,7 @@ from backend.app.services.gmail_oauth import (
     GmailOAuthService,
     GmailOAuthStateError,
     GmailOAuthTokenExchangeError,
+    GmailOAuthTokenRevokeError,
     GmailOAuthTokenStorageError,
     GmailOAuthUserInfoError,
 )
@@ -187,6 +191,61 @@ def gmail_oauth_callback(
             detail=str(error),
         ) from error
     except GmailOAuthError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
+
+
+@router.post(
+    "/accounts/{email_account_id}/gmail/disconnect",
+    response_model=GmailOAuthDisconnectResponse,
+)
+def disconnect_gmail_account(
+    email_account_id: int,
+    request: GmailOAuthDisconnectRequest | None = None,
+    user_id: int = 1,
+    db: Session = Depends(get_db),
+) -> GmailOAuthDisconnectResponse:
+    disconnect_request = request or GmailOAuthDisconnectRequest()
+    oauth_service = GmailOAuthService(db=db)
+
+    try:
+        result = oauth_service.disconnect_account(
+            email_account_id=email_account_id,
+            user_id=user_id,
+            revoke_remote=disconnect_request.revoke_remote,
+            delete_synced_messages=(
+                disconnect_request.delete_synced_messages
+            ),
+        )
+
+        return GmailOAuthDisconnectResponse(
+            email_account_id=result.account.id,
+            email_address=result.account.email_address,
+            account_status=result.account.status,
+            remote_revoked=result.remote_revoked,
+            local_tokens_deleted=result.local_tokens_deleted,
+            deleted_messages_count=result.deleted_messages_count,
+            message="Gmail account disconnected successfully.",
+        )
+
+    except EmailAccountNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+    except GmailOAuthTokenRevokeError as error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(error),
+        ) from error
+    except GmailOAuthTokenStorageError as error:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(error),
+        ) from error
+    except (GmailOAuthError, InvalidEmailStateTransitionError) as error:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(error),
@@ -384,6 +443,34 @@ def sync_email_account(
     except EmailProviderSyncError as error:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(error),
+        ) from error
+
+
+@router.get("/stats", response_model=EmailStatsRead)
+def get_email_stats(
+    email_account_id: int | None = Query(default=None, gt=0),
+    today_start: datetime | None = None,
+    today_end: datetime | None = None,
+    high_priority_min_score: int = Query(default=7, ge=0, le=10),
+    user_id: int = 1,
+    db: Session = Depends(get_db),
+) -> EmailStatsRead:
+    email_service = EmailService(db=db)
+
+    try:
+        return EmailStatsRead(
+            **email_service.get_email_stats(
+                email_account_id=email_account_id,
+                today_start=today_start,
+                today_end=today_end,
+                high_priority_min_score=high_priority_min_score,
+                user_id=user_id,
+            )
+        )
+    except EmailAccountNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
             detail=str(error),
         ) from error
 

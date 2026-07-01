@@ -38,6 +38,8 @@ class FakeEmailService:
     def __init__(self) -> None:
         self.created_kwargs = None
         self.updated_kwargs = None
+        self.deleted_messages_kwargs = None
+        self.disconnected_messages_deleted = 0
         self.account = FakeEmailAccount()
 
     def create_account(self, **kwargs):
@@ -46,7 +48,16 @@ class FakeEmailService:
 
     def update_account_connection_metadata(self, **kwargs):
         self.updated_kwargs = kwargs
+        self.account.status = kwargs.get("status", self.account.status)
+        self.account.provider_metadata = kwargs["provider_metadata"]
         return self.account
+
+    def get_account(self, **kwargs):
+        return self.account
+
+    def delete_messages_for_account(self, **kwargs):
+        self.deleted_messages_kwargs = kwargs
+        return self.disconnected_messages_deleted
 
 
 class FakeQuery:
@@ -69,6 +80,9 @@ class FakeDB:
 
 
 class FakeOAuthClient:
+    def __init__(self) -> None:
+        self.revoked_token = None
+
     def exchange_code_for_tokens(self, *, code):
         assert code == "callback-code"
         return GmailTokenBundle(
@@ -90,13 +104,26 @@ class FakeOAuthClient:
             google_user_id="google-user-1",
         )
 
+    def revoke_token(self, *, token):
+        self.revoked_token = token
+        return True
+
 
 class FakeTokenVault:
     def __init__(self) -> None:
         self.stored_account_id = None
+        self.deleted_account_id = None
+        self.token_bundle = None
 
     def store_tokens(self, *, email_account_id, token_bundle):
         self.stored_account_id = email_account_id
+
+    def load_tokens(self, *, email_account_id):
+        return self.token_bundle
+
+    def delete_tokens(self, *, email_account_id):
+        self.deleted_account_id = email_account_id
+        return self.token_bundle is not None
 
 
 def make_settings(**overrides) -> Settings:
@@ -276,3 +303,67 @@ def test_local_token_vault_encrypts_and_loads_tokens(tmp_path) -> None:
 
     assert token_bundle.access_token == "access"
     assert token_bundle.refresh_token == "refresh"
+
+
+def test_local_token_vault_deletes_tokens(tmp_path) -> None:
+    vault = LocalEncryptedGmailTokenVault(
+        settings=make_settings(
+            gmail_oauth_persist_tokens=True,
+            gmail_oauth_token_dir=str(tmp_path),
+            gmail_oauth_token_encryption_key=Fernet.generate_key().decode(),
+        )
+    )
+    vault.store_tokens(
+        email_account_id=1,
+        token_bundle=GmailTokenBundle(
+            access_token="access",
+            refresh_token="refresh",
+            expires_in=3600,
+            scope="scope",
+            token_type="Bearer",
+        ),
+    )
+
+    assert vault.delete_tokens(email_account_id=1) is True
+    assert vault.load_tokens(email_account_id=1) is None
+
+
+def test_disconnect_revokes_token_deletes_local_token_and_messages() -> None:
+    email_service = FakeEmailService()
+    email_service.disconnected_messages_deleted = 2
+    oauth_client = FakeOAuthClient()
+    token_vault = FakeTokenVault()
+    token_vault.token_bundle = GmailTokenBundle(
+        access_token="access-token",
+        refresh_token="refresh-token",
+        expires_in=3600,
+        scope="scope",
+        token_type="Bearer",
+    )
+    service = GmailOAuthService(
+        db=FakeDB(),
+        settings=make_settings(gmail_oauth_persist_tokens=True),
+        email_service=email_service,
+        oauth_client=oauth_client,
+        token_vault=token_vault,
+    )
+
+    result = service.disconnect_account(
+        email_account_id=10,
+        user_id=1,
+        revoke_remote=True,
+        delete_synced_messages=True,
+    )
+
+    assert result.account.status == "disconnected"
+    assert result.remote_revoked is True
+    assert result.local_tokens_deleted is True
+    assert result.deleted_messages_count == 2
+    assert oauth_client.revoked_token == "refresh-token"
+    assert token_vault.deleted_account_id == 10
+    assert email_service.deleted_messages_kwargs["email_account_id"] == 10
+    assert email_service.updated_kwargs["status"] == "disconnected"
+    assert (
+        email_service.updated_kwargs["provider_metadata"]["oauth_storage"]
+        == "deleted"
+    )

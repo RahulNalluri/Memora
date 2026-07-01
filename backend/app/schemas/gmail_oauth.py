@@ -22,3 +22,23 @@ class GmailOAuthCallbackResponse(BaseModel):
         "Gmail account connected. Token persistence depends on local OAuth "
         "settings."
     )
+
+
+class GmailOAuthDisconnectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revoke_remote: bool = True
+    delete_synced_messages: bool = False
+
+
+class GmailOAuthDisconnectResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email_account_id: int = Field(gt=0)
+    email_address: str
+    provider: str = "gmail"
+    account_status: str
+    remote_revoked: bool
+    local_tokens_deleted: bool
+    deleted_messages_count: int = Field(ge=0)
+    message: str

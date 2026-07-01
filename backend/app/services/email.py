@@ -926,6 +926,42 @@ class EmailService:
             .all()
         )
 
+    def delete_messages_for_account(
+        self,
+        *,
+        email_account_id: int,
+        user_id: int | None = None,
+    ) -> int:
+        resolved_user_id = user_id or self.settings.default_user_id
+        self._ensure_account_exists(
+            email_account_id=email_account_id,
+            user_id=resolved_user_id,
+        )
+
+        deleted_count = (
+            self.db.query(EmailMessage)
+            .filter(
+                EmailMessage.email_account_id == email_account_id,
+                EmailMessage.user_id == resolved_user_id,
+            )
+            .delete(synchronize_session=False)
+        )
+
+        try:
+            self.db.commit()
+            logger.info(
+                "Email messages deleted for account",
+                extra={
+                    "email_account_id": email_account_id,
+                    "user_id": resolved_user_id,
+                    "deleted_count": deleted_count,
+                },
+            )
+            return int(deleted_count)
+        except Exception:
+            self.db.rollback()
+            raise
+
     def search_messages(
         self,
         *,
@@ -1179,6 +1215,120 @@ class EmailService:
             category=self._normalize_message_category(category),
             user_id=user_id,
         )
+
+    def get_email_stats(
+        self,
+        *,
+        email_account_id: int | None = None,
+        today_start: datetime | None = None,
+        today_end: datetime | None = None,
+        high_priority_min_score: int = 7,
+        user_id: int | None = None,
+    ) -> dict[str, Any]:
+        resolved_user_id = user_id or self.settings.default_user_id
+
+        if email_account_id is not None:
+            self._ensure_account_exists(
+                email_account_id=email_account_id,
+                user_id=resolved_user_id,
+            )
+
+        base_filters = [EmailMessage.user_id == resolved_user_id]
+
+        if email_account_id is not None:
+            base_filters.append(
+                EmailMessage.email_account_id == email_account_id
+            )
+
+        active_filters = [
+            *base_filters,
+            EmailMessage.status != "archived",
+        ]
+
+        total_count = (
+            self.db.query(func.count(EmailMessage.id))
+            .filter(*active_filters)
+            .scalar()
+            or 0
+        )
+        unread_count = (
+            self.db.query(func.count(EmailMessage.id))
+            .filter(*active_filters, EmailMessage.status == "unread")
+            .scalar()
+            or 0
+        )
+        action_required_count = (
+            self.db.query(func.count(EmailMessage.id))
+            .filter(
+                *active_filters,
+                EmailMessage.is_action_required.is_(True),
+            )
+            .scalar()
+            or 0
+        )
+        high_priority_count = (
+            self.db.query(func.count(EmailMessage.id))
+            .filter(
+                *active_filters,
+                EmailMessage.importance_score
+                >= self._normalize_score(high_priority_min_score),
+            )
+            .scalar()
+            or 0
+        )
+        archived_count = (
+            self.db.query(func.count(EmailMessage.id))
+            .filter(*base_filters, EmailMessage.status == "archived")
+            .scalar()
+            or 0
+        )
+
+        today_filters = list(active_filters)
+
+        if today_start is not None:
+            today_filters.append(
+                EmailMessage.received_at >= self._to_utc_naive(today_start)
+            )
+
+        if today_end is not None:
+            today_filters.append(
+                EmailMessage.received_at <= self._to_utc_naive(today_end)
+            )
+
+        today_count = (
+            self.db.query(func.count(EmailMessage.id))
+            .filter(*today_filters)
+            .scalar()
+            or 0
+        )
+
+        category_rows = (
+            self.db.query(
+                EmailMessage.category,
+                func.count(EmailMessage.id),
+            )
+            .filter(*active_filters)
+            .group_by(EmailMessage.category)
+            .all()
+        )
+
+        return {
+            "user_id": resolved_user_id,
+            "email_account_id": email_account_id,
+            "total_count": int(total_count),
+            "unread_count": int(unread_count),
+            "action_required_count": int(action_required_count),
+            "high_priority_count": int(high_priority_count),
+            "today_count": int(today_count),
+            "archived_count": int(archived_count),
+            "by_category": [
+                {
+                    "category": category,
+                    "count": int(count),
+                }
+                for category, count in category_rows
+            ],
+        }
 
     def mark_message_read(
         self,

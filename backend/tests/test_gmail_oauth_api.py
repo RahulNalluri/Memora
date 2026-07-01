@@ -8,6 +8,7 @@ from backend.app.db.session import get_db
 from backend.app.main import app
 from backend.app.services.gmail_oauth import (
     GmailOAuthConfigError,
+    GmailOAuthDisconnectResult,
     GmailOAuthStateResult,
     GmailOAuthTokenExchangeError,
 )
@@ -157,5 +158,61 @@ def test_gmail_callback_returns_502_for_token_exchange_failure(
         )
 
         assert response.status_code == 502
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_gmail_disconnect_returns_disconnect_result(monkeypatch) -> None:
+    class FakeGmailOAuthService:
+        def __init__(self, db) -> None:
+            pass
+
+        def disconnect_account(
+            self,
+            *,
+            email_account_id,
+            user_id,
+            revoke_remote,
+            delete_synced_messages,
+        ):
+            assert email_account_id == 1
+            assert user_id == 1
+            assert revoke_remote is True
+            assert delete_synced_messages is True
+
+            account = FakeEmailAccount()
+            account.status = "disconnected"
+
+            return GmailOAuthDisconnectResult(
+                account=account,
+                remote_revoked=True,
+                local_tokens_deleted=True,
+                deleted_messages_count=3,
+            )
+
+    monkeypatch.setattr(
+        "backend.app.api.routes.emails.GmailOAuthService",
+        FakeGmailOAuthService,
+    )
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        client = TestClient(app)
+        response = client.post(
+            "/emails/accounts/1/gmail/disconnect",
+            json={
+                "revoke_remote": True,
+                "delete_synced_messages": True,
+            },
+        )
+
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["email_account_id"] == 1
+        assert payload["email_address"] == "rahul@example.com"
+        assert payload["account_status"] == "disconnected"
+        assert payload["remote_revoked"] is True
+        assert payload["local_tokens_deleted"] is True
+        assert payload["deleted_messages_count"] == 3
     finally:
         app.dependency_overrides.clear()

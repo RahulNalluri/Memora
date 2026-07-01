@@ -63,6 +63,7 @@ class Settings(BaseSettings):
         ]
     )
     gmail_oauth_token_url: str = "https://oauth2.googleapis.com/token"
+    gmail_oauth_revoke_url: str = "https://oauth2.googleapis.com/revoke"
     gmail_oauth_authorize_url: str = (
         "https://accounts.google.com/o/oauth2/v2/auth"
     )

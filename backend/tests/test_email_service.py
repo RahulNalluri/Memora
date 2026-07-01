@@ -207,6 +207,46 @@ def test_create_message(db_session: Session) -> None:
     assert message.provider_labels == ["INBOX", "IMPORTANT"]
 
 
+def test_delete_messages_for_account(db_session: Session) -> None:
+    service = EmailService(db=db_session)
+    account = create_account(service)
+    other_account = create_account(service, "other@example.com")
+    create_message(
+        service,
+        email_account_id=account.id,
+        external_message_id="msg-1",
+    )
+    create_message(
+        service,
+        email_account_id=account.id,
+        external_message_id="msg-2",
+    )
+    create_message(
+        service,
+        email_account_id=other_account.id,
+        external_message_id="msg-3",
+    )
+
+    deleted_count = service.delete_messages_for_account(
+        email_account_id=account.id,
+        user_id=1,
+    )
+
+    assert deleted_count == 2
+    assert service.list_messages(
+        email_account_id=account.id,
+        include_archived=True,
+        user_id=1,
+    ) == []
+    assert len(
+        service.list_messages(
+            email_account_id=other_account.id,
+            include_archived=True,
+            user_id=1,
+        )
+    ) == 1
+
+
 def test_create_message_rejects_missing_account(db_session: Session) -> None:
     service = EmailService(db=db_session)
 
@@ -645,6 +685,72 @@ def test_count_helpers(db_session: Session) -> None:
     assert service.count_action_required(user_id=1) == 1
     assert service.count_high_priority(user_id=1) == 2
     assert service.count_by_category(category="important", user_id=1) == 1
+
+
+def test_get_email_stats_returns_dashboard_counts(
+    db_session: Session,
+) -> None:
+    service = EmailService(db=db_session)
+    account = create_account(service)
+    other_account = create_account(service, "other@example.com")
+
+    create_message(
+        service,
+        email_account_id=account.id,
+        external_message_id="unread-important",
+        category="important",
+        importance_score=9,
+        is_action_required=True,
+        received_at=aware_datetime(day=27),
+    )
+    read_work = create_message(
+        service,
+        email_account_id=account.id,
+        external_message_id="read-work",
+        category="work",
+        importance_score=8,
+        is_action_required=False,
+        received_at=aware_datetime(day=27, hour=11),
+    )
+    archived = create_message(
+        service,
+        email_account_id=account.id,
+        external_message_id="archived",
+        category="newsletter",
+        importance_score=3,
+        is_action_required=False,
+        received_at=aware_datetime(day=26),
+    )
+    create_message(
+        service,
+        email_account_id=other_account.id,
+        external_message_id="other-account",
+        category="important",
+        importance_score=10,
+        is_action_required=True,
+        received_at=aware_datetime(day=27),
+    )
+    service.mark_message_read(email_message_id=read_work.id, user_id=1)
+    service.archive_message(email_message_id=archived.id, user_id=1)
+
+    stats = service.get_email_stats(
+        email_account_id=account.id,
+        today_start=aware_datetime(day=27, hour=0),
+        today_end=aware_datetime(day=27, hour=23),
+        user_id=1,
+    )
+
+    assert stats["email_account_id"] == account.id
+    assert stats["total_count"] == 2
+    assert stats["unread_count"] == 1
+    assert stats["action_required_count"] == 1
+    assert stats["high_priority_count"] == 2
+    assert stats["today_count"] == 2
+    assert stats["archived_count"] == 1
+    assert stats["by_category"] == [
+        {"category": "important", "count": 1},
+        {"category": "work", "count": 1},
+    ]
 
 
 def test_message_state_transitions(db_session: Session) -> None:

@@ -249,6 +249,70 @@ def test_update_email_account_resume(monkeypatch) -> None:
         app.dependency_overrides.clear()
 
 
+def test_email_stats_endpoint_returns_dashboard_counts(monkeypatch) -> None:
+    class FakeEmailService:
+        def __init__(self, db) -> None:
+            pass
+
+        def get_email_stats(
+            self,
+            *,
+            email_account_id=None,
+            today_start=None,
+            today_end=None,
+            high_priority_min_score=7,
+            user_id=1,
+        ):
+            assert email_account_id == 1
+            assert today_start == now_utc()
+            assert today_end == now_utc()
+            assert high_priority_min_score == 8
+            assert user_id == 1
+
+            return {
+                "user_id": 1,
+                "email_account_id": 1,
+                "total_count": 4,
+                "unread_count": 2,
+                "action_required_count": 1,
+                "high_priority_count": 2,
+                "today_count": 3,
+                "archived_count": 1,
+                "by_category": [
+                    {"category": "important", "count": 2},
+                    {"category": "work", "count": 1},
+                ],
+            }
+
+    monkeypatch.setattr(
+        "backend.app.api.routes.emails.EmailService",
+        FakeEmailService,
+    )
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        client = TestClient(app)
+        response = client.get(
+            "/emails/stats"
+            "?email_account_id=1"
+            "&today_start=2026-06-25T09:00:00Z"
+            "&today_end=2026-06-25T09:00:00Z"
+            "&high_priority_min_score=8"
+        )
+
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["total_count"] == 4
+        assert payload["unread_count"] == 2
+        assert payload["action_required_count"] == 1
+        assert payload["by_category"][0] == {
+            "category": "important",
+            "count": 2,
+        }
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_list_email_messages_passes_filters(monkeypatch) -> None:
     class FakeEmailService:
         def __init__(self, db) -> None:

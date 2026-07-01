@@ -53,6 +53,10 @@ class GmailOAuthTokenStorageError(GmailOAuthError):
     pass
 
 
+class GmailOAuthTokenRevokeError(GmailOAuthError):
+    pass
+
+
 @dataclass(slots=True)
 class GmailOAuthStateResult:
     authorization_url: str
@@ -134,6 +138,14 @@ class GmailOAuthUserInfo:
 class GmailOAuthCallbackResult:
     account: EmailAccount
     token_persisted: bool
+
+
+@dataclass(slots=True)
+class GmailOAuthDisconnectResult:
+    account: EmailAccount
+    remote_revoked: bool
+    local_tokens_deleted: bool
+    deleted_messages_count: int
 
 
 class GmailOAuthHTTPClient:
@@ -251,6 +263,47 @@ class GmailOAuthHTTPClient:
 
         return GmailTokenBundle.from_payload(payload)
 
+    def revoke_token(
+        self,
+        *,
+        token: str,
+    ) -> bool:
+        self._require_config()
+
+        normalized_token = token.strip()
+
+        if not normalized_token:
+            return False
+
+        response = self.client.post(
+            self.settings.gmail_oauth_revoke_url,
+            data={"token": normalized_token},
+            headers={
+                "Accept": "application/json",
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+        )
+
+        if response.status_code == 200:
+            return True
+
+        if response.status_code == 400:
+            logger.warning(
+                "Google OAuth token revoke returned invalid token",
+                extra={"status_code": response.status_code},
+            )
+            return False
+
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as error:
+            raise GmailOAuthTokenRevokeError(
+                "Google OAuth token revoke failed: "
+                f"{error.response.status_code}"
+            ) from error
+
+        return True
+
     def close(self) -> None:
         self.client.close()
 
@@ -326,6 +379,25 @@ class LocalEncryptedGmailTokenVault:
         return GmailTokenBundle.from_stored_payload(
             json.loads(decrypted.decode("utf-8"))
         )
+
+    def delete_tokens(
+        self,
+        *,
+        email_account_id: int,
+    ) -> bool:
+        if not self.settings.gmail_oauth_persist_tokens:
+            return False
+
+        token_path = (
+            Path(self.settings.gmail_oauth_token_dir)
+            / f"gmail_account_{email_account_id}.token"
+        )
+
+        if not token_path.exists():
+            return False
+
+        token_path.unlink()
+        return True
 
     def _fernet(self) -> Fernet:
         key = self.settings.gmail_oauth_token_encryption_key
@@ -444,6 +516,88 @@ class GmailOAuthService:
         return GmailOAuthCallbackResult(
             account=account,
             token_persisted=token_persisted,
+        )
+
+    def disconnect_account(
+        self,
+        *,
+        email_account_id: int,
+        user_id: int | None = None,
+        revoke_remote: bool = True,
+        delete_synced_messages: bool = False,
+    ) -> GmailOAuthDisconnectResult:
+        resolved_user_id = user_id or self.settings.default_user_id
+        account = self.email_service.get_account(
+            email_account_id=email_account_id,
+            user_id=resolved_user_id,
+        )
+
+        if account is None:
+            from backend.app.services.email import EmailAccountNotFoundError
+
+            raise EmailAccountNotFoundError(
+                f"Email account not found: {email_account_id}"
+            )
+
+        if account.provider != "gmail":
+            raise GmailOAuthError(
+                "Only Gmail accounts can be disconnected through Gmail OAuth."
+            )
+
+        token_bundle = self.token_vault.load_tokens(
+            email_account_id=email_account_id
+        )
+        remote_revoked = False
+
+        if revoke_remote and token_bundle is not None:
+            revoke_token = token_bundle.refresh_token or token_bundle.access_token
+            remote_revoked = self.oauth_client.revoke_token(
+                token=revoke_token,
+            )
+
+        local_tokens_deleted = self.token_vault.delete_tokens(
+            email_account_id=email_account_id
+        )
+
+        deleted_messages_count = 0
+        if delete_synced_messages:
+            deleted_messages_count = self.email_service.delete_messages_for_account(
+                email_account_id=email_account_id,
+                user_id=resolved_user_id,
+            )
+
+        provider_metadata = dict(account.provider_metadata or {})
+        provider_metadata["oauth_disconnected_at"] = datetime.now(UTC).isoformat()
+        provider_metadata["oauth_storage"] = (
+            "deleted" if local_tokens_deleted else "not_available"
+        )
+        provider_metadata["remote_revoked"] = remote_revoked
+
+        disconnected_account = (
+            self.email_service.update_account_connection_metadata(
+                email_account_id=email_account_id,
+                provider_metadata=provider_metadata,
+                status="disconnected",
+                user_id=resolved_user_id,
+            )
+        )
+
+        logger.info(
+            "Gmail OAuth account disconnected",
+            extra={
+                "email_account_id": email_account_id,
+                "user_id": resolved_user_id,
+                "remote_revoked": remote_revoked,
+                "local_tokens_deleted": local_tokens_deleted,
+                "deleted_messages_count": deleted_messages_count,
+            },
+        )
+
+        return GmailOAuthDisconnectResult(
+            account=disconnected_account,
+            remote_revoked=remote_revoked,
+            local_tokens_deleted=local_tokens_deleted,
+            deleted_messages_count=deleted_messages_count,
         )
 
     def _create_or_update_account(

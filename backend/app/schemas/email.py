@@ -45,6 +45,27 @@ class EmailMessageStatus(StrEnum):
     ARCHIVED = "archived"
 
 
+class EmailStatsByCategoryRead(BaseModel):
+    model_config = ConfigDict(extra="forbid", use_enum_values=True)
+
+    category: EmailMessageCategory
+    count: int = Field(ge=0)
+
+
+class EmailStatsRead(BaseModel):
+    model_config = ConfigDict(extra="forbid", use_enum_values=True)
+
+    user_id: int = Field(gt=0)
+    email_account_id: int | None = Field(default=None, gt=0)
+    total_count: int = Field(ge=0)
+    unread_count: int = Field(ge=0)
+    action_required_count: int = Field(ge=0)
+    high_priority_count: int = Field(ge=0)
+    today_count: int = Field(ge=0)
+    archived_count: int = Field(ge=0)
+    by_category: list[EmailStatsByCategoryRead] = Field(default_factory=list)
+
+
 class EmailAccountAction(StrEnum):
     PAUSE = "pause"
     RESUME = "resume"
