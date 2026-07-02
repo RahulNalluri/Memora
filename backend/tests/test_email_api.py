@@ -156,6 +156,56 @@ def test_list_email_accounts_passes_filters(monkeypatch) -> None:
         app.dependency_overrides.clear()
 
 
+def test_list_email_accounts_hides_internal_sync_tokens(monkeypatch) -> None:
+    class AccountWithInternalSyncState(FakeEmailAccount):
+        def __init__(self) -> None:
+            super().__init__()
+            self.sync_metadata = {
+                "next_page_token": "secret-cursor",
+                "gmail_result_size_estimate": 10,
+            }
+            self.provider_metadata = {
+                "gmail_user_id": "me",
+                "access_token": "secret-token",
+            }
+
+    class FakeEmailService:
+        def __init__(self, db) -> None:
+            pass
+
+        def list_accounts(
+            self,
+            *,
+            provider=None,
+            status=None,
+            include_archived=False,
+            limit=50,
+            user_id=1,
+        ):
+            return [AccountWithInternalSyncState()]
+
+    monkeypatch.setattr(
+        "backend.app.api.routes.emails.EmailService",
+        FakeEmailService,
+    )
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        client = TestClient(app)
+        response = client.get("/emails/accounts")
+
+        assert response.status_code == 200
+        account = response.json()[0]
+        assert account["sync_metadata"] == {
+            "gmail_result_size_estimate": 10
+        }
+        assert account["provider_metadata"] == {
+            "gmail_user_id": "me"
+        }
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_create_email_account_returns_created_account(monkeypatch) -> None:
     class FakeEmailService:
         def __init__(self, db) -> None:

@@ -62,6 +62,18 @@ from backend.app.services.gmail_oauth import (
 router = APIRouter(prefix="/emails", tags=["emails"])
 
 
+SENSITIVE_METADATA_FRAGMENTS = (
+    "password",
+    "token",
+    "secret",
+    "api_key",
+    "apikey",
+    "refresh",
+    "access",
+    "credential",
+)
+
+
 def _with_utc_datetimes(value):
     datetime_fields = (
         "last_synced_at",
@@ -85,6 +97,64 @@ def _with_utc_datetimes(value):
             setattr(value, field_name, field_value.replace(tzinfo=UTC))
 
     return value
+
+
+def _safe_account_metadata(
+    value: dict | None,
+) -> dict | None:
+    if value is None:
+        return None
+
+    cleaned: dict = {}
+
+    for key, item_value in value.items():
+        normalized_key = str(key).strip().lower()
+
+        if any(
+            fragment in normalized_key
+            for fragment in SENSITIVE_METADATA_FRAGMENTS
+        ):
+            continue
+
+        if isinstance(item_value, dict):
+            cleaned[key] = _safe_account_metadata(item_value)
+            continue
+
+        if isinstance(item_value, list):
+            cleaned[key] = [
+                _safe_account_metadata(item)
+                if isinstance(item, dict)
+                else item
+                for item in item_value
+            ]
+            continue
+
+        cleaned[key] = item_value
+
+    return cleaned
+
+
+def _email_account_read(account) -> EmailAccountRead:
+    account = _with_utc_datetimes(account)
+
+    return EmailAccountRead(
+        id=account.id,
+        user_id=account.user_id,
+        provider=account.provider,
+        email_address=account.email_address,
+        display_name=account.display_name,
+        status=account.status,
+        last_synced_at=account.last_synced_at,
+        created_at=account.created_at,
+        updated_at=account.updated_at,
+        archived_at=account.archived_at,
+        sync_metadata=_safe_account_metadata(account.sync_metadata),
+        provider_metadata=_safe_account_metadata(account.provider_metadata),
+    )
+
+
+def _email_account_reads(accounts) -> list[EmailAccountRead]:
+    return [_email_account_read(account) for account in accounts]
 
 
 def _build_email_sync_response(result) -> EmailSyncResponse:
@@ -264,7 +334,7 @@ def list_email_accounts(
     email_service = EmailService(db=db)
 
     try:
-        return _with_utc_datetimes(
+        return _email_account_reads(
             email_service.list_accounts(
                 provider=provider,
                 status=status_filter,
@@ -293,7 +363,7 @@ def create_email_account(
     email_service = EmailService(db=db)
 
     try:
-        return _with_utc_datetimes(
+        return _email_account_read(
             email_service.create_account(
                 provider=request.provider,
                 email_address=request.email_address,
@@ -326,7 +396,7 @@ def update_email_account(
 
     try:
         if request.action == EmailAccountAction.PAUSE:
-            return _with_utc_datetimes(
+            return _email_account_read(
                 email_service.pause_account(
                     email_account_id=email_account_id,
                     user_id=user_id,
@@ -334,7 +404,7 @@ def update_email_account(
             )
 
         if request.action == EmailAccountAction.RESUME:
-            return _with_utc_datetimes(
+            return _email_account_read(
                 email_service.resume_account(
                     email_account_id=email_account_id,
                     user_id=user_id,
@@ -342,7 +412,7 @@ def update_email_account(
             )
 
         if request.action == EmailAccountAction.DISCONNECT:
-            return _with_utc_datetimes(
+            return _email_account_read(
                 email_service.disconnect_account(
                     email_account_id=email_account_id,
                     user_id=user_id,
@@ -350,7 +420,7 @@ def update_email_account(
             )
 
         if request.action == EmailAccountAction.ARCHIVE:
-            return _with_utc_datetimes(
+            return _email_account_read(
                 email_service.archive_account(
                     email_account_id=email_account_id,
                     user_id=user_id,
@@ -358,7 +428,7 @@ def update_email_account(
             )
 
         if request.action == EmailAccountAction.RESTORE:
-            return _with_utc_datetimes(
+            return _email_account_read(
                 email_service.restore_account(
                     email_account_id=email_account_id,
                     user_id=user_id,

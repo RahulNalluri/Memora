@@ -76,8 +76,53 @@ type EmailMessage = {
   email_url?: string | null;
 };
 
+type DailyBriefingItem = {
+  source_type: string;
+  source_id?: number | null;
+  source_external_id?: string | null;
+  title: string;
+  summary?: string | null;
+  priority: "low" | "medium" | "high" | "urgent" | string;
+  due_at?: string | null;
+  url?: string | null;
+  metadata?: Record<string, unknown>;
+};
+
+type DailyBriefingSection = {
+  section_type: string;
+  title: string;
+  summary?: string | null;
+  items: DailyBriefingItem[];
+};
+
+type DailyBriefing = {
+  id: number;
+  user_id: number;
+  briefing_date: string;
+  title: string;
+  status: "draft" | "generated" | "failed" | "archived" | string;
+  sections: DailyBriefingSection[];
+  generated_text?: string | null;
+  source_counts: Record<string, number>;
+  created_at: string;
+  updated_at: string;
+  generated_at?: string | null;
+  archived_at?: string | null;
+  error_message?: string | null;
+  briefing_metadata: Record<string, unknown>;
+};
+
+type DailyBriefingRunResponse = {
+  briefing: DailyBriefing;
+  notification_id?: number | null;
+  created_new_briefing: boolean;
+  reused_existing_briefing: boolean;
+};
+
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000";
+
+const DEFAULT_TIMEZONE = "Asia/Kolkata";
 
 const modules: Array<{ label: ModuleLabel; icon: IconType }> = [
   { label: "Chat", icon: Sparkles },
@@ -151,7 +196,13 @@ export default function Home() {
 
           <div className="flex min-h-0 flex-1 flex-col px-4 pb-4 pt-5 sm:px-6 lg:px-8">
             <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col">
-              {activeModule === "Emails" ? <EmailWorkspace /> : <ChatHome />}
+              {activeModule === "Emails" ? (
+                <EmailWorkspace />
+              ) : activeModule === "Daily Briefing" ? (
+                <DailyBriefingWorkspace />
+              ) : (
+                <ChatHome />
+              )}
             </div>
           </div>
         </section>
@@ -620,6 +671,324 @@ function EmailEmptyState({ text }: { text: string }) {
   );
 }
 
+function DailyBriefingWorkspace() {
+  const [briefing, setBriefing] = useState<DailyBriefing | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [generating, setGenerating] = useState(false);
+  const [forceGenerating, setForceGenerating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [missingToday, setMissingToday] = useState(false);
+
+  async function loadBriefing() {
+    setLoading(true);
+    setError(null);
+    setMissingToday(false);
+
+    try {
+      const todayBriefing = await apiGet<DailyBriefing>(
+        `/daily-briefings/today?timezone=${encodeURIComponent(
+          DEFAULT_TIMEZONE
+        )}`
+      );
+      setBriefing(todayBriefing);
+    } catch (caughtError) {
+      const message = errorMessage(caughtError, "daily briefing");
+
+      if (message.toLowerCase().includes("not found")) {
+        setBriefing(null);
+        setMissingToday(true);
+      } else {
+        setError(message);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function generateBriefing(forceRegenerate: boolean) {
+    if (forceRegenerate) {
+      setForceGenerating(true);
+    } else {
+      setGenerating(true);
+    }
+    setError(null);
+
+    try {
+      const result = await apiPost<DailyBriefingRunResponse>(
+        "/daily-briefings/generate",
+        {
+          timezone: DEFAULT_TIMEZONE,
+          force_regenerate: forceRegenerate
+        }
+      );
+      setBriefing(result.briefing);
+      setMissingToday(false);
+    } catch (caughtError) {
+      setError(errorMessage(caughtError, "daily briefing"));
+    } finally {
+      setGenerating(false);
+      setForceGenerating(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadBriefing();
+  }, []);
+
+  const sourceEntries = Object.entries(briefing?.source_counts ?? {});
+
+  return (
+    <section className="flex min-h-0 flex-1 flex-col py-5">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent)]">
+            Daily Briefing
+          </p>
+          <h1 className="mt-3 text-3xl font-semibold text-[var(--text-strong)] sm:text-4xl">
+            Your day, already organized.
+          </h1>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--text-muted)]">
+            Generate a concise briefing from emails, habits, tasks, reminders,
+            birthdays, watchlist items, and memory context.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => void loadBriefing()}
+            disabled={loading || generating || forceGenerating}
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 text-sm font-medium text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {loading ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <RefreshCw className="h-4 w-4" />
+            )}
+            Refresh
+          </button>
+          <button
+            type="button"
+            onClick={() => void generateBriefing(false)}
+            disabled={generating || forceGenerating}
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[var(--send-bg)] px-3 text-sm font-medium text-[var(--send-text)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {generating ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Sparkles className="h-4 w-4" />
+            )}
+            Generate
+          </button>
+          {briefing ? (
+            <button
+              type="button"
+              onClick={() => void generateBriefing(true)}
+              disabled={generating || forceGenerating}
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 text-sm font-medium text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {forceGenerating ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <RefreshCw className="h-4 w-4" />
+              )}
+              Regenerate
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {error ? (
+        <div className="mt-4 flex items-start gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-3 text-sm text-[var(--text-primary)]">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
+          <span>{error}</span>
+        </div>
+      ) : null}
+
+      <div className="mt-5 grid gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(300px,0.7fr)]">
+        <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-5 shadow-surface backdrop-blur-xl">
+          {loading ? (
+            <DailyBriefingEmptyState text="Loading today's briefing..." />
+          ) : missingToday ? (
+            <DailyBriefingEmptyState text="No briefing has been generated for today yet." />
+          ) : briefing ? (
+            <>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-xl font-semibold text-[var(--text-strong)]">
+                      {briefing.title}
+                    </h2>
+                    <span className="rounded-full bg-[var(--surface)] px-2.5 py-1 text-xs font-semibold capitalize text-[var(--text-primary)]">
+                      {briefing.status}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-sm text-[var(--text-muted)]">
+                    {formatDate(briefing.briefing_date)}
+                    {briefing.generated_at
+                      ? ` · Generated ${formatDateTime(briefing.generated_at)}`
+                      : ""}
+                  </p>
+                </div>
+              </div>
+
+              {briefing.status === "failed" && briefing.error_message ? (
+                <div className="mt-4 rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-4 text-sm text-[var(--text-primary)]">
+                  {briefing.error_message}
+                </div>
+              ) : (
+                <div className="mt-5 whitespace-pre-line rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-4 text-sm leading-7 text-[var(--text-primary)]">
+                  {briefing.generated_text ||
+                    "This briefing has structured context but no generated text yet."}
+                </div>
+              )}
+            </>
+          ) : (
+            <DailyBriefingEmptyState text="Generate a briefing to see today's plan here." />
+          )}
+        </div>
+
+        <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-5 shadow-surface backdrop-blur-xl">
+          <h2 className="text-lg font-semibold text-[var(--text-strong)]">
+            Sources
+          </h2>
+          <p className="mt-1 text-sm text-[var(--text-muted)]">
+            What Memora used to prepare the briefing.
+          </p>
+
+          <div className="mt-4 space-y-3">
+            {sourceEntries.length === 0 ? (
+              <p className="text-sm text-[var(--text-muted)]">
+                Source counts appear after generation.
+              </p>
+            ) : (
+              sourceEntries.map(([source, count]) => (
+                <div
+                  key={source}
+                  className="flex items-center justify-between rounded-lg bg-[var(--surface)] px-3 py-2 text-sm"
+                >
+                  <span className="capitalize text-[var(--text-primary)]">
+                    {source.replaceAll("_", " ")}
+                  </span>
+                  <span className="font-semibold text-[var(--text-strong)]">
+                    {count}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        {(briefing?.sections ?? []).length === 0 ? (
+          <DailyBriefingEmptyState text="Structured sections will appear here once a briefing exists." />
+        ) : (
+          briefing?.sections.map((section) => (
+            <DailyBriefingSectionCard
+              key={`${section.section_type}-${section.title}`}
+              section={section}
+            />
+          ))
+        )}
+      </div>
+    </section>
+  );
+}
+
+function DailyBriefingSectionCard({
+  section
+}: {
+  section: DailyBriefingSection;
+}) {
+  return (
+    <article className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
+            {section.section_type}
+          </p>
+          <h3 className="mt-2 text-lg font-semibold text-[var(--text-strong)]">
+            {section.title}
+          </h3>
+          {section.summary ? (
+            <p className="mt-1 text-sm leading-6 text-[var(--text-muted)]">
+              {section.summary}
+            </p>
+          ) : null}
+        </div>
+        <span className="rounded-full bg-[var(--surface)] px-2.5 py-1 text-xs font-semibold text-[var(--text-primary)]">
+          {section.items.length}
+        </span>
+      </div>
+
+      <div className="mt-4 space-y-3">
+        {section.items.length === 0 ? (
+          <p className="rounded-lg bg-[var(--surface)] px-3 py-3 text-sm text-[var(--text-muted)]">
+            No items in this section.
+          </p>
+        ) : (
+          section.items.map((item) => (
+            <DailyBriefingItemRow
+              key={`${item.source_type}-${item.source_id ?? item.source_external_id}-${item.title}`}
+              item={item}
+            />
+          ))
+        )}
+      </div>
+    </article>
+  );
+}
+
+function DailyBriefingItemRow({ item }: { item: DailyBriefingItem }) {
+  return (
+    <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold text-[var(--text-strong)]">
+            {item.title}
+          </p>
+          {item.summary ? (
+            <p className="mt-1 line-clamp-2 text-sm leading-6 text-[var(--text-secondary)]">
+              {item.summary}
+            </p>
+          ) : null}
+        </div>
+        {item.url ? (
+          <a
+            href={item.url}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={`Open ${item.title}`}
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-[var(--border-soft)] text-[var(--text-muted)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--text-strong)]"
+          >
+            <ExternalLink className="h-4 w-4" />
+          </a>
+        ) : null}
+      </div>
+
+      <div className="mt-3 flex flex-wrap gap-2 text-xs text-[var(--text-muted)]">
+        <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 capitalize">
+          {item.priority}
+        </span>
+        {item.due_at ? (
+          <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1">
+            Due {formatDateTime(item.due_at)}
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function DailyBriefingEmptyState({ text }: { text: string }) {
+  return (
+    <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-4 text-sm text-[var(--text-muted)]">
+      {text}
+    </div>
+  );
+}
+
 function MobileHeader({
   theme,
   nextTheme,
@@ -822,10 +1191,27 @@ async function parseApiResponse<T>(response: Response): Promise<T> {
   throw new Error(message);
 }
 
-function errorMessage(error: unknown): string {
+function errorMessage(error: unknown, fallbackContext = "email intelligence"): string {
   if (error instanceof Error) {
     return error.message;
   }
 
-  return "Something went wrong while loading email intelligence.";
+  return `Something went wrong while loading ${fallbackContext}.`;
+}
+
+function formatDate(value: string): string {
+  return new Intl.DateTimeFormat("en", {
+    day: "numeric",
+    month: "short",
+    year: "numeric"
+  }).format(new Date(value));
+}
+
+function formatDateTime(value: string): string {
+  return new Intl.DateTimeFormat("en", {
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    month: "short"
+  }).format(new Date(value));
 }
