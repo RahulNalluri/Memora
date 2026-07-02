@@ -1,13 +1,15 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { ComponentType, SVGProps } from "react";
 import {
   AlertCircle,
+  Activity,
   Bell,
   Cake,
   CalendarClock,
+  Check,
   ChevronRight,
   Clock3,
   ExternalLink,
@@ -119,6 +121,74 @@ type DailyBriefingRunResponse = {
   reused_existing_briefing: boolean;
 };
 
+type HabitRead = {
+  id: number;
+  user_id: number;
+  title: string;
+  description?: string | null;
+  frequency: "daily" | "weekly" | "monthly" | string;
+  schedule_mode: "fixed" | "flexible" | string;
+  target_count: number;
+  days_of_week: number[];
+  day_of_month?: number | null;
+  monthly_overflow_policy?: string | null;
+  start_date: string;
+  end_date?: string | null;
+  timezone: string;
+  reminder_times: string[];
+  status: "active" | "paused" | "archived" | string;
+  current_streak: number;
+  longest_streak: number;
+  total_completions: number;
+  created_at: string;
+  updated_at: string;
+};
+
+type HabitDashboardItem = {
+  habit_id: number;
+  completion_id?: number | null;
+  title: string;
+  frequency: "daily" | "weekly" | "monthly" | string;
+  schedule_mode: "fixed" | "flexible" | string;
+  timezone: string;
+  period_start: string;
+  period_end: string;
+  status: "pending" | "completed" | "missed" | "skipped" | string;
+  completion_count: number;
+  target_count: number;
+  progress_percentage: number;
+  current_streak: number;
+  longest_streak: number;
+  reminder_times: string[];
+};
+
+type HabitDashboard = {
+  as_of_date: string;
+  generated_at: string;
+  active_habits: number;
+  due_on_date: number;
+  completed_due: number;
+  pending_due: number;
+  missed_due: number;
+  skipped_due: number;
+  best_current_streak: number;
+  total_completions: number;
+  items: HabitDashboardItem[];
+};
+
+type HabitCompletion = {
+  id: number;
+  habit_id: number;
+  user_id: number;
+  period_start: string;
+  period_end: string;
+  status: string;
+  completion_count: number;
+  target_count_snapshot: number;
+  completed_at?: string | null;
+  missed_at?: string | null;
+};
+
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000";
 
@@ -200,6 +270,8 @@ export default function Home() {
                 <EmailWorkspace />
               ) : activeModule === "Daily Briefing" ? (
                 <DailyBriefingWorkspace />
+              ) : activeModule === "Habits" ? (
+                <HabitWorkspace />
               ) : (
                 <ChatHome />
               )}
@@ -450,7 +522,7 @@ function EmailWorkspace() {
   ];
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col py-5">
+    <section className="flex min-h-0 flex-1 flex-col overflow-y-auto py-5 pr-1">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent)]">
@@ -989,6 +1061,396 @@ function DailyBriefingEmptyState({ text }: { text: string }) {
   );
 }
 
+function HabitWorkspace() {
+  const [dashboard, setDashboard] = useState<HabitDashboard | null>(null);
+  const [habits, setHabits] = useState<HabitRead[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busyHabitId, setBusyHabitId] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const dashboardDate = todayInTimezone(DEFAULT_TIMEZONE);
+
+  const loadHabitPanel = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+
+    try {
+      const [nextDashboard, nextHabits] = await Promise.all([
+        apiGet<HabitDashboard>(
+          `/habits/dashboard?as_of_date=${dashboardDate}`
+        ),
+        apiGet<HabitRead[]>(
+          "/habits?status=active&include_archived=false&limit=50"
+        )
+      ]);
+
+      setDashboard(nextDashboard);
+      setHabits(nextHabits);
+    } catch (caughtError) {
+      setError(errorMessage(caughtError, "habits"));
+    } finally {
+      setLoading(false);
+    }
+  }, [dashboardDate]);
+
+  async function applyHabitAction(
+    item: HabitDashboardItem,
+    action: "complete" | "skip" | "reset"
+  ) {
+    setBusyHabitId(item.habit_id);
+    setError(null);
+
+    try {
+      const completionId =
+        item.completion_id ??
+        (
+          await apiPut<HabitCompletion>(
+            `/habits/${item.habit_id}/completions`,
+            {
+              period_date: dashboard?.as_of_date ?? dashboardDate
+            }
+          )
+        ).id;
+
+      await apiPatch<HabitCompletion>(
+        `/habits/${item.habit_id}/completions/${completionId}`,
+        {
+          action
+        }
+      );
+
+      await loadHabitPanel();
+    } catch (caughtError) {
+      setError(errorMessage(caughtError, "habits"));
+    } finally {
+      setBusyHabitId(null);
+    }
+  }
+
+  useEffect(() => {
+    void loadHabitPanel();
+  }, [loadHabitPanel]);
+
+  const stats = [
+    ["Due", dashboard?.due_on_date ?? 0],
+    ["Completed", dashboard?.completed_due ?? 0],
+    ["Pending", dashboard?.pending_due ?? 0],
+    ["Missed", dashboard?.missed_due ?? 0],
+    ["Best streak", dashboard?.best_current_streak ?? 0]
+  ];
+
+  return (
+    <section className="flex min-h-0 flex-1 flex-col py-5">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent)]">
+            Habits
+          </p>
+          <h1 className="mt-3 text-3xl font-semibold text-[var(--text-strong)] sm:text-4xl">
+            Keep today&apos;s rhythm visible.
+          </h1>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--text-muted)]">
+            Track completions, protect streaks, and keep reminder-backed habits
+            ready for daily briefings.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void loadHabitPanel()}
+          disabled={loading || busyHabitId !== null}
+          className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 text-sm font-medium text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {loading ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <RefreshCw className="h-4 w-4" />
+          )}
+          Refresh
+        </button>
+      </div>
+
+      {error ? (
+        <div className="mt-4 flex items-start gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-3 text-sm text-[var(--text-primary)]">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
+          <span>{error}</span>
+        </div>
+      ) : null}
+
+      <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        {stats.map(([label, value]) => (
+          <div
+            key={label}
+            className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl"
+          >
+            <p className="text-2xl font-semibold text-[var(--text-strong)]">
+              {loading ? "..." : value}
+            </p>
+            <p className="mt-2 text-sm text-[var(--text-muted)]">{label}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-4 grid gap-4 pb-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(300px,0.7fr)]">
+        <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold text-[var(--text-strong)]">
+                Due on {formatDate(dashboard?.as_of_date ?? dashboardDate)}
+              </h2>
+              <p className="mt-1 text-sm text-[var(--text-muted)]">
+                Complete, skip, or reset today&apos;s tracked habit periods.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 space-y-3">
+            {loading ? (
+              <HabitEmptyState text="Loading habit dashboard..." />
+            ) : (dashboard?.items ?? []).length === 0 ? (
+              <HabitEmptyState text="No habits are due for this date yet." />
+            ) : (
+              dashboard?.items.map((item) => (
+                <HabitDashboardCard
+                  key={item.habit_id}
+                  item={item}
+                  busy={busyHabitId === item.habit_id}
+                  onAction={applyHabitAction}
+                />
+              ))
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl">
+          <h2 className="text-lg font-semibold text-[var(--text-strong)]">
+            Active habits
+          </h2>
+          <p className="mt-1 text-sm text-[var(--text-muted)]">
+            Long-running routines currently tracked by Memora.
+          </p>
+
+          <div className="mt-4 space-y-3">
+            {loading ? (
+              <HabitEmptyState text="Loading active habits..." />
+            ) : habits.length === 0 ? (
+              <HabitEmptyState text="No active habits yet. Create one from chat." />
+            ) : (
+              habits.map((habit) => (
+                <ActiveHabitRow key={habit.id} habit={habit} />
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function HabitDashboardCard({
+  item,
+  busy,
+  onAction
+}: {
+  item: HabitDashboardItem;
+  busy: boolean;
+  onAction: (
+    item: HabitDashboardItem,
+    action: "complete" | "skip" | "reset"
+  ) => Promise<void>;
+}) {
+  const completed = item.status === "completed";
+  const skipped = item.status === "skipped";
+  const missed = item.status === "missed";
+
+  return (
+    <article className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="truncate text-base font-semibold text-[var(--text-strong)]">
+              {item.title}
+            </h3>
+            <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 text-xs font-semibold capitalize text-[var(--text-primary)]">
+              {item.status}
+            </span>
+          </div>
+          <p className="mt-1 text-sm text-[var(--text-muted)]">
+            {item.completion_count}/{item.target_count} completions ·{" "}
+            {item.current_streak} day streak
+          </p>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              void onAction(item, completed ? "reset" : "complete")
+            }
+            disabled={busy}
+            aria-pressed={completed}
+            aria-label={
+              completed
+                ? `Mark ${item.title} as not done`
+                : `Mark ${item.title} as done`
+            }
+            className={`grid h-11 w-11 place-items-center rounded-lg border text-[var(--text-strong)] transition disabled:cursor-not-allowed disabled:opacity-55 ${
+              completed
+                ? "border-[var(--accent)] bg-[var(--accent)]/25"
+                : "border-[var(--border-soft)] bg-[var(--surface-soft)] hover:bg-[var(--surface-hover)]"
+            }`}
+          >
+            {busy ? (
+              <Loader2 className="h-5 w-5 animate-spin" />
+            ) : completed ? (
+              <Check className="h-6 w-6" />
+            ) : (
+              <span className="h-4 w-4 rounded border border-current" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => void onAction(item, "skip")}
+            disabled={busy || completed || skipped}
+            className="inline-flex h-9 items-center justify-center rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 text-sm font-medium text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-55"
+          >
+            Skip
+          </button>
+          <button
+            type="button"
+            onClick={() => void onAction(item, "reset")}
+            disabled={busy || (!completed && !skipped && !missed)}
+            className="inline-flex h-9 items-center justify-center rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 text-sm font-medium text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-55"
+          >
+            Reset
+          </button>
+        </div>
+      </div>
+
+      <div className="mt-4 h-2 overflow-hidden rounded-full bg-[var(--surface-soft)]">
+        <div
+          className="h-full rounded-full bg-[var(--accent)] transition-all"
+          style={{ width: `${Math.min(item.progress_percentage, 100)}%` }}
+        />
+      </div>
+
+      <HabitProgressGrid
+        completionCount={item.completion_count}
+        progressPercentage={item.progress_percentage}
+        status={item.status}
+        streak={item.current_streak}
+      />
+
+      <div className="mt-3 flex flex-wrap gap-2 text-xs text-[var(--text-muted)]">
+        <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 capitalize">
+          {item.frequency}
+        </span>
+        <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 capitalize">
+          {item.schedule_mode}
+        </span>
+        {item.reminder_times.length > 0 ? (
+          <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1">
+            {item.reminder_times.map(formatTime).join(", ")}
+          </span>
+        ) : null}
+      </div>
+    </article>
+  );
+}
+
+function HabitProgressGrid({
+  completionCount = 0,
+  progressPercentage,
+  streak,
+  compact = false
+}: {
+  completionCount?: number;
+  progressPercentage: number;
+  status: string;
+  streak: number;
+  compact?: boolean;
+}) {
+  const cellCount = compact ? 28 : 84;
+  const filledCells = Math.min(
+    Math.max(completionCount, streak),
+    cellCount
+  );
+
+  return (
+    <div
+      aria-label={`Habit progress ${Math.round(progressPercentage)} percent`}
+      className={`mt-4 grid ${
+        compact ? "gap-1" : "gap-1.5"
+      }`}
+      style={{ gridTemplateColumns: "repeat(14, minmax(0, 1fr))" }}
+    >
+      {Array.from({ length: cellCount }).map((_, index) => {
+        const filled = index < filledCells;
+
+        return (
+          <span
+            key={index}
+            className={`aspect-square rounded-[4px] ${
+              compact ? "min-h-1.5" : "min-h-2.5"
+            } ${
+              filled
+                ? "bg-[var(--accent)] shadow-[0_0_12px_rgba(45,212,191,0.24)]"
+                : "bg-[var(--surface-soft)]"
+            }`}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+function ActiveHabitRow({ habit }: { habit: HabitRead }) {
+  return (
+    <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold text-[var(--text-strong)]">
+            {habit.title}
+          </p>
+          <p className="mt-1 text-xs text-[var(--text-muted)]">
+            {habit.current_streak} current · {habit.longest_streak} best
+          </p>
+        </div>
+        <Flame className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+      </div>
+
+      <HabitProgressGrid
+        compact
+        progressPercentage={Math.min((habit.current_streak / 30) * 100, 100)}
+        status={habit.current_streak > 0 ? "active" : "pending"}
+        streak={habit.current_streak}
+      />
+
+      <div className="mt-3 flex flex-wrap gap-2 text-xs text-[var(--text-muted)]">
+        <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 capitalize">
+          {habit.frequency}
+        </span>
+        <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1">
+          Target {habit.target_count}
+        </span>
+        {habit.reminder_times.length > 0 ? (
+          <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1">
+            {habit.reminder_times.map(formatTime).join(", ")}
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function HabitEmptyState({ text }: { text: string }) {
+  return (
+    <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-4 text-sm text-[var(--text-muted)]">
+      {text}
+    </div>
+  );
+}
+
 function MobileHeader({
   theme,
   nextTheme,
@@ -1167,6 +1629,38 @@ async function apiPost<T = unknown>(
   return parseApiResponse<T>(response);
 }
 
+async function apiPut<T = unknown>(
+  path: string,
+  body: Record<string, unknown>
+): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "PUT",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(body)
+  });
+
+  return parseApiResponse<T>(response);
+}
+
+async function apiPatch<T = unknown>(
+  path: string,
+  body: Record<string, unknown>
+): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "PATCH",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(body)
+  });
+
+  return parseApiResponse<T>(response);
+}
+
 async function parseApiResponse<T>(response: Response): Promise<T> {
   if (response.ok) {
     return response.json() as Promise<T>;
@@ -1214,4 +1708,30 @@ function formatDateTime(value: string): string {
     minute: "2-digit",
     month: "short"
   }).format(new Date(value));
+}
+
+function formatTime(value: string): string {
+  const [hourPart = "0", minutePart = "0"] = value.split(":");
+  const date = new Date();
+  date.setHours(Number(hourPart), Number(minutePart), 0, 0);
+
+  return new Intl.DateTimeFormat("en", {
+    hour: "numeric",
+    minute: "2-digit"
+  }).format(date);
+}
+
+function todayInTimezone(timezone: string): string {
+  const parts = new Intl.DateTimeFormat("en", {
+    day: "2-digit",
+    month: "2-digit",
+    timeZone: timezone,
+    year: "numeric"
+  }).formatToParts(new Date());
+
+  const year = parts.find((part) => part.type === "year")?.value;
+  const month = parts.find((part) => part.type === "month")?.value;
+  const day = parts.find((part) => part.type === "day")?.value;
+
+  return `${year}-${month}-${day}`;
 }
