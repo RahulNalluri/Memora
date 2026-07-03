@@ -189,6 +189,21 @@ type HabitCompletion = {
   missed_at?: string | null;
 };
 
+type TaskRead = {
+  id: number;
+  user_id: number;
+  title: string;
+  description?: string | null;
+  status: "pending" | "in_progress" | "completed" | "archived" | string;
+  priority: "low" | "medium" | "high" | "urgent" | string;
+  due_date?: string | null;
+  category?: string | null;
+  created_at: string;
+  updated_at: string;
+  completed_at?: string | null;
+  archived_at?: string | null;
+};
+
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000";
 
@@ -272,6 +287,8 @@ export default function Home() {
                 <DailyBriefingWorkspace />
               ) : activeModule === "Habits" ? (
                 <HabitWorkspace />
+              ) : activeModule === "Tasks" ? (
+                <TaskWorkspace />
               ) : (
                 <ChatHome />
               )}
@@ -1451,6 +1468,347 @@ function HabitEmptyState({ text }: { text: string }) {
   );
 }
 
+function TaskWorkspace() {
+  const [tasks, setTasks] = useState<TaskRead[]>([]);
+  const [statusFilter, setStatusFilter] = useState<
+    "open" | "pending" | "in_progress" | "completed" | "all"
+  >("open");
+  const [loading, setLoading] = useState(true);
+  const [busyTaskId, setBusyTaskId] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadTasks = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+
+    try {
+      const nextTasks = await apiGet<TaskRead[]>(
+        "/tasks?include_archived=false"
+      );
+      setTasks(nextTasks);
+    } catch (caughtError) {
+      setError(errorMessage(caughtError, "tasks"));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  async function applyTaskAction(
+    task: TaskRead,
+    action: "complete" | "mark_pending" | "archive"
+  ) {
+    setBusyTaskId(task.id);
+    setError(null);
+
+    try {
+      await apiPatch<TaskRead>(`/tasks/${task.id}`, {
+        action
+      });
+      await loadTasks();
+    } catch (caughtError) {
+      setError(errorMessage(caughtError, "tasks"));
+    } finally {
+      setBusyTaskId(null);
+    }
+  }
+
+  useEffect(() => {
+    void loadTasks();
+  }, [loadTasks]);
+
+  const openTasks = tasks.filter((task) => task.status !== "completed");
+  const visibleTasks = tasks.filter((task) => {
+    if (statusFilter === "all") {
+      return true;
+    }
+
+    if (statusFilter === "open") {
+      return task.status !== "completed";
+    }
+
+    return task.status === statusFilter;
+  });
+  const urgentCount = openTasks.filter(
+    (task) => task.priority === "urgent"
+  ).length;
+  const highCount = openTasks.filter(
+    (task) => task.priority === "high"
+  ).length;
+  const dueSoonCount = openTasks.filter((task) =>
+    task.due_date ? isWithinNextDays(task.due_date, 2) : false
+  ).length;
+
+  const stats = [
+    ["Open", openTasks.length],
+    ["Pending", tasks.filter((task) => task.status === "pending").length],
+    [
+      "In progress",
+      tasks.filter((task) => task.status === "in_progress").length
+    ],
+    ["Urgent", urgentCount],
+    ["Due soon", dueSoonCount]
+  ];
+
+  return (
+    <section className="flex min-h-0 flex-1 flex-col overflow-y-auto py-5 pr-1">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent)]">
+            Tasks
+          </p>
+          <h1 className="mt-3 text-3xl font-semibold text-[var(--text-strong)] sm:text-4xl">
+            Pending work, sorted by attention.
+          </h1>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--text-muted)]">
+            Review priorities, clear completed work, and keep daily briefings
+            focused on what still needs action.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void loadTasks()}
+          disabled={loading || busyTaskId !== null}
+          className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 text-sm font-medium text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {loading ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <RefreshCw className="h-4 w-4" />
+          )}
+          Refresh
+        </button>
+      </div>
+
+      {error ? (
+        <div className="mt-4 flex items-start gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-3 text-sm text-[var(--text-primary)]">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
+          <span>{error}</span>
+        </div>
+      ) : null}
+
+      <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        {stats.map(([label, value]) => (
+          <div
+            key={label}
+            className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl"
+          >
+            <p className="text-2xl font-semibold text-[var(--text-strong)]">
+              {loading ? "..." : value}
+            </p>
+            <p className="mt-2 text-sm text-[var(--text-muted)]">{label}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-4 flex flex-wrap gap-2">
+        {(["open", "pending", "in_progress", "completed", "all"] as const).map(
+          (filter) => (
+            <button
+              key={filter}
+              type="button"
+              onClick={() => setStatusFilter(filter)}
+              className={`rounded-full border px-3 py-2 text-sm font-medium capitalize transition ${
+                statusFilter === filter
+                  ? "border-[var(--accent)] bg-[var(--active-bg)] text-[var(--active-text)]"
+                  : "border-[var(--border-soft)] bg-[var(--surface-soft)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+              }`}
+            >
+              {filter.replace("_", " ")}
+            </button>
+          )
+        )}
+      </div>
+
+      <div className="mt-4 grid gap-4 pb-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(300px,0.7fr)]">
+        <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl">
+          <h2 className="text-lg font-semibold text-[var(--text-strong)]">
+            Task list
+          </h2>
+          <p className="mt-1 text-sm text-[var(--text-muted)]">
+            Complete work when done, or move completed tasks back to pending.
+          </p>
+
+          <div className="mt-4 space-y-3">
+            {loading ? (
+              <TaskEmptyState text="Loading tasks..." />
+            ) : visibleTasks.length === 0 ? (
+              <TaskEmptyState text="No tasks match this filter." />
+            ) : (
+              visibleTasks.map((task) => (
+                <TaskCard
+                  key={task.id}
+                  task={task}
+                  busy={busyTaskId === task.id}
+                  onAction={applyTaskAction}
+                />
+              ))
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl">
+          <h2 className="text-lg font-semibold text-[var(--text-strong)]">
+            Priority focus
+          </h2>
+          <p className="mt-1 text-sm text-[var(--text-muted)]">
+            High-signal tasks for today&apos;s planning.
+          </p>
+
+          <div className="mt-4 space-y-3">
+            {loading ? (
+              <TaskEmptyState text="Loading priority tasks..." />
+            ) : urgentCount + highCount === 0 ? (
+              <TaskEmptyState text="No urgent or high-priority open tasks." />
+            ) : (
+              openTasks
+                .filter((task) => ["urgent", "high"].includes(task.priority))
+                .slice(0, 6)
+                .map((task) => (
+                  <PriorityTaskRow key={task.id} task={task} />
+                ))
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function TaskCard({
+  task,
+  busy,
+  onAction
+}: {
+  task: TaskRead;
+  busy: boolean;
+  onAction: (
+    task: TaskRead,
+    action: "complete" | "mark_pending" | "archive"
+  ) => Promise<void>;
+}) {
+  const completed = task.status === "completed";
+
+  return (
+    <article className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-4">
+      <div className="flex items-start gap-4">
+        <button
+          type="button"
+          onClick={() =>
+            void onAction(task, completed ? "mark_pending" : "complete")
+          }
+          disabled={busy}
+          aria-pressed={completed}
+          aria-label={
+            completed
+              ? `Move ${task.title} back to pending`
+              : `Complete ${task.title}`
+          }
+          className={`grid h-11 w-11 shrink-0 place-items-center rounded-lg border text-[var(--text-strong)] transition disabled:cursor-not-allowed disabled:opacity-55 ${
+            completed
+              ? "border-[var(--accent)] bg-[var(--accent)]/25"
+              : "border-[var(--border-soft)] bg-[var(--surface-soft)] hover:bg-[var(--surface-hover)]"
+          }`}
+        >
+          {busy ? (
+            <Loader2 className="h-5 w-5 animate-spin" />
+          ) : completed ? (
+            <Check className="h-6 w-6" />
+          ) : (
+            <span className="h-4 w-4 rounded border border-current" />
+          )}
+        </button>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0">
+              <h3 className="truncate text-base font-semibold text-[var(--text-strong)]">
+                {task.title}
+              </h3>
+              {task.description ? (
+                <p className="mt-1 line-clamp-2 text-sm leading-6 text-[var(--text-secondary)]">
+                  {task.description}
+                </p>
+              ) : null}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void onAction(task, "archive")}
+              disabled={busy}
+              className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 text-sm font-medium text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-55"
+            >
+              Archive
+            </button>
+          </div>
+
+          <TaskMeta task={task} />
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function PriorityTaskRow({ task }: { task: TaskRead }) {
+  return (
+    <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold text-[var(--text-strong)]">
+            {task.title}
+          </p>
+          <p className="mt-1 text-xs capitalize text-[var(--text-muted)]">
+            {task.priority} priority
+          </p>
+        </div>
+        <Target className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+      </div>
+      <TaskMeta task={task} compact />
+    </div>
+  );
+}
+
+function TaskMeta({
+  task,
+  compact = false
+}: {
+  task: TaskRead;
+  compact?: boolean;
+}) {
+  return (
+    <div
+      className={`flex flex-wrap gap-2 text-xs text-[var(--text-muted)] ${
+        compact ? "mt-3" : "mt-4"
+      }`}
+    >
+      <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 capitalize">
+        {task.status.replace("_", " ")}
+      </span>
+      <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 capitalize">
+        {task.priority}
+      </span>
+      {task.category ? (
+        <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1">
+          {task.category}
+        </span>
+      ) : null}
+      {task.due_date ? (
+        <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1">
+          Due {formatDateTime(task.due_date)}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function TaskEmptyState({ text }: { text: string }) {
+  return (
+    <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-4 text-sm text-[var(--text-muted)]">
+      {text}
+    </div>
+  );
+}
+
 function MobileHeader({
   theme,
   nextTheme,
@@ -1734,4 +2092,18 @@ function todayInTimezone(timezone: string): string {
   const day = parts.find((part) => part.type === "day")?.value;
 
   return `${year}-${month}-${day}`;
+}
+
+function isWithinNextDays(value: string, days: number): boolean {
+  const dueDate = new Date(value);
+
+  if (Number.isNaN(dueDate.getTime())) {
+    return false;
+  }
+
+  const now = new Date();
+  const limit = new Date(now);
+  limit.setDate(now.getDate() + days);
+
+  return dueDate >= now && dueDate <= limit;
 }
