@@ -11,6 +11,7 @@ import {
   CalendarClock,
   Check,
   ChevronRight,
+  Clapperboard,
   Clock3,
   ExternalLink,
   Flame,
@@ -204,6 +205,21 @@ type TaskRead = {
   archived_at?: string | null;
 };
 
+type ReminderRead = {
+  id: number;
+  user_id: number;
+  title: string;
+  note?: string | null;
+  status: "pending" | "completed" | "archived" | string;
+  priority: "low" | "medium" | "high" | "urgent" | string;
+  due_at: string;
+  created_at: string;
+  updated_at: string;
+  completed_at?: string | null;
+  archived_at?: string | null;
+  reminder_metadata?: Record<string, unknown> | null;
+};
+
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000";
 
@@ -289,6 +305,8 @@ export default function Home() {
                 <HabitWorkspace />
               ) : activeModule === "Tasks" ? (
                 <TaskWorkspace />
+              ) : activeModule === "Reminders" ? (
+                <ReminderWorkspace />
               ) : (
                 <ChatHome />
               )}
@@ -1809,6 +1827,436 @@ function TaskEmptyState({ text }: { text: string }) {
   );
 }
 
+function ReminderWorkspace() {
+  const [reminders, setReminders] = useState<ReminderRead[]>([]);
+  const [statusFilter, setStatusFilter] = useState<
+    "open" | "pending" | "completed" | "all"
+  >("open");
+  const [loading, setLoading] = useState(true);
+  const [busyReminderId, setBusyReminderId] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadReminders = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+
+    try {
+      const nextReminders = await apiGet<ReminderRead[]>(
+        "/reminders?include_archived=false&limit=50"
+      );
+      setReminders(nextReminders);
+    } catch (caughtError) {
+      setError(errorMessage(caughtError, "reminders"));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  async function applyReminderAction(
+    reminder: ReminderRead,
+    action: "complete" | "mark_pending" | "archive"
+  ) {
+    setBusyReminderId(reminder.id);
+    setError(null);
+
+    try {
+      await apiPatch<ReminderRead>(`/reminders/${reminder.id}`, {
+        action
+      });
+      await loadReminders();
+    } catch (caughtError) {
+      setError(errorMessage(caughtError, "reminders"));
+    } finally {
+      setBusyReminderId(null);
+    }
+  }
+
+  useEffect(() => {
+    void loadReminders();
+  }, [loadReminders]);
+
+  const pendingReminders = reminders.filter(
+    (reminder) => reminder.status === "pending"
+  );
+  const visibleReminders = reminders.filter((reminder) => {
+    if (statusFilter === "all") {
+      return true;
+    }
+
+    if (statusFilter === "open") {
+      return reminder.status !== "completed";
+    }
+
+    return reminder.status === statusFilter;
+  });
+  const overdueCount = pendingReminders.filter((reminder) =>
+    isPastDate(reminder.due_at)
+  ).length;
+  const dueTodayCount = pendingReminders.filter((reminder) =>
+    isSameLocalDate(reminder.due_at, new Date())
+  ).length;
+  const urgentCount = pendingReminders.filter(
+    (reminder) => reminder.priority === "urgent"
+  ).length;
+  const upcomingCount = pendingReminders.filter((reminder) =>
+    isWithinNextDays(reminder.due_at, 7)
+  ).length;
+
+  const stats = [
+    ["Pending", pendingReminders.length],
+    ["Due today", dueTodayCount],
+    ["Overdue", overdueCount],
+    ["Urgent", urgentCount],
+    ["Upcoming", upcomingCount]
+  ];
+
+  return (
+    <section className="flex min-h-0 flex-1 flex-col overflow-y-auto py-5 pr-1">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent)]">
+            Reminders
+          </p>
+          <h1 className="mt-3 text-3xl font-semibold text-[var(--text-strong)] sm:text-4xl">
+            Time-sensitive things, kept visible.
+          </h1>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--text-muted)]">
+            Track what is due, what is overdue, and what can be cleared from
+            your day.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void loadReminders()}
+          disabled={loading || busyReminderId !== null}
+          className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 text-sm font-medium text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {loading ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <RefreshCw className="h-4 w-4" />
+          )}
+          Refresh
+        </button>
+      </div>
+
+      {error ? (
+        <div className="mt-4 flex items-start gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-3 text-sm text-[var(--text-primary)]">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
+          <span>{error}</span>
+        </div>
+      ) : null}
+
+      <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        {stats.map(([label, value]) => (
+          <div
+            key={label}
+            className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl"
+          >
+            <p className="text-2xl font-semibold text-[var(--text-strong)]">
+              {loading ? "..." : value}
+            </p>
+            <p className="mt-2 text-sm text-[var(--text-muted)]">{label}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-4 flex flex-wrap gap-2">
+        {(["open", "pending", "completed", "all"] as const).map((filter) => (
+          <button
+            key={filter}
+            type="button"
+            onClick={() => setStatusFilter(filter)}
+            className={`rounded-full border px-3 py-2 text-sm font-medium capitalize transition ${
+              statusFilter === filter
+                ? "border-[var(--accent)] bg-[var(--active-bg)] text-[var(--active-text)]"
+                : "border-[var(--border-soft)] bg-[var(--surface-soft)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+            }`}
+          >
+            {filter}
+          </button>
+        ))}
+      </div>
+
+      <div className="mt-4 grid gap-4 pb-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(300px,0.7fr)]">
+        <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl">
+          <h2 className="text-lg font-semibold text-[var(--text-strong)]">
+            Reminder list
+          </h2>
+          <p className="mt-1 text-sm text-[var(--text-muted)]">
+            Complete reminders when handled, or move them back to pending.
+          </p>
+
+          <div className="mt-4 space-y-3">
+            {loading ? (
+              <ReminderEmptyState text="Loading reminders..." />
+            ) : visibleReminders.length === 0 ? (
+              <ReminderEmptyState text="No reminders match this filter." />
+            ) : (
+              visibleReminders.map((reminder) => (
+                <ReminderCard
+                  key={reminder.id}
+                  reminder={reminder}
+                  busy={busyReminderId === reminder.id}
+                  onAction={applyReminderAction}
+                />
+              ))
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-4">
+          <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl">
+            <h2 className="text-lg font-semibold text-[var(--text-strong)]">
+              Created from chat
+            </h2>
+            <p className="mt-1 text-sm text-[var(--text-muted)]">
+              Tell Memora what to remind you about. This page reflects those
+              reminders and lets you tick them off when done.
+            </p>
+            <div className="mt-4 rounded-lg bg-[var(--surface)] p-3 text-sm leading-6 text-[var(--text-secondary)]">
+              Example: “Remind me to watch Fight Club this weekend.”
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl">
+            <h2 className="text-lg font-semibold text-[var(--text-strong)]">
+              Needs attention
+            </h2>
+            <p className="mt-1 text-sm text-[var(--text-muted)]">
+              Overdue, urgent, or near-term reminders.
+            </p>
+
+            <div className="mt-4 space-y-3">
+              {loading ? (
+                <ReminderEmptyState text="Loading attention list..." />
+              ) : pendingReminders.length === 0 ? (
+                <ReminderEmptyState text="No pending reminders right now." />
+              ) : (
+                pendingReminders
+                  .filter(
+                    (reminder) =>
+                      isPastDate(reminder.due_at) ||
+                      reminder.priority === "urgent" ||
+                      isWithinNextDays(reminder.due_at, 2)
+                  )
+                  .slice(0, 6)
+                  .map((reminder) => (
+                    <ReminderAttentionRow
+                      key={reminder.id}
+                      reminder={reminder}
+                    />
+                  ))
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ReminderCard({
+  reminder,
+  busy,
+  onAction
+}: {
+  reminder: ReminderRead;
+  busy: boolean;
+  onAction: (
+    reminder: ReminderRead,
+    action: "complete" | "mark_pending" | "archive"
+  ) => Promise<void>;
+}) {
+  const completed = reminder.status === "completed";
+  const overdue = reminder.status === "pending" && isPastDate(reminder.due_at);
+  const reminderKind = getReminderKind(reminder);
+
+  return (
+    <article className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-4">
+      <div className="flex items-start gap-4">
+        <button
+          type="button"
+          onClick={() =>
+            void onAction(
+              reminder,
+              completed ? "mark_pending" : "complete"
+            )
+          }
+          disabled={busy}
+          aria-pressed={completed}
+          aria-label={
+            completed
+              ? `Move ${reminder.title} back to pending`
+              : `Complete ${reminder.title}`
+          }
+          className={`grid h-11 w-11 shrink-0 place-items-center rounded-lg border text-[var(--text-strong)] transition disabled:cursor-not-allowed disabled:opacity-55 ${
+            completed
+              ? "border-[var(--accent)] bg-[var(--accent)]/25"
+              : "border-[var(--border-soft)] bg-[var(--surface-soft)] hover:bg-[var(--surface-hover)]"
+          }`}
+        >
+          {busy ? (
+            <Loader2 className="h-5 w-5 animate-spin" />
+          ) : completed ? (
+            <Check className="h-6 w-6" />
+          ) : reminderKind.kind === "watch" ? (
+            <span className="h-5 w-5 rounded border-2 border-current" />
+          ) : (
+            <span className="h-5 w-5 rounded border-2 border-current" />
+          )}
+        </button>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="truncate text-base font-semibold text-[var(--text-strong)]">
+                  {reminder.title}
+                </h3>
+                {overdue ? (
+                  <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 text-xs font-semibold text-[var(--accent)]">
+                    Overdue
+                  </span>
+                ) : null}
+                {reminderKind.kind !== "general" ? (
+                  <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 text-xs font-semibold text-[var(--text-primary)]">
+                    {reminderKind.label}
+                  </span>
+                ) : null}
+              </div>
+              {reminder.note ? (
+                <p className="mt-1 line-clamp-2 text-sm leading-6 text-[var(--text-secondary)]">
+                  {reminder.note}
+                </p>
+              ) : null}
+            </div>
+          </div>
+
+          <ReminderMeta reminder={reminder} />
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function ReminderAttentionRow({
+  reminder
+}: {
+  reminder: ReminderRead;
+}) {
+  const reminderKind = getReminderKind(reminder);
+
+  return (
+    <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold text-[var(--text-strong)]">
+            {reminder.title}
+          </p>
+          <p className="mt-1 text-xs text-[var(--text-muted)]">
+            {relativeTime(reminder.due_at)}
+          </p>
+        </div>
+        {reminderKind.kind === "watch" ? (
+          <Clapperboard className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+        ) : (
+          <TimerReset className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+        )}
+      </div>
+      <ReminderMeta reminder={reminder} compact />
+    </div>
+  );
+}
+
+function ReminderMeta({
+  reminder,
+  compact = false
+}: {
+  reminder: ReminderRead;
+  compact?: boolean;
+}) {
+  return (
+    <div
+      className={`flex flex-wrap gap-2 text-xs text-[var(--text-muted)] ${
+        compact ? "mt-3" : "mt-4"
+      }`}
+    >
+      <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 capitalize">
+        {reminder.status}
+      </span>
+      <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 capitalize">
+        {reminder.priority}
+      </span>
+      <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1">
+        Due {formatDateTime(reminder.due_at)}
+      </span>
+      {getPlannedForText(reminder) ? (
+        <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1">
+          {getPlannedForText(reminder)}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function ReminderEmptyState({ text }: { text: string }) {
+  return (
+    <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-4 text-sm text-[var(--text-muted)]">
+      {text}
+    </div>
+  );
+}
+
+function getReminderKind(
+  reminder: ReminderRead
+): { kind: "watch" | "read" | "course" | "general"; label: string } {
+  const metadataType = String(
+    reminder.reminder_metadata?.item_type ??
+      reminder.reminder_metadata?.watchlist_item_type ??
+      ""
+  ).toLowerCase();
+  const searchableText = `${reminder.title} ${reminder.note ?? ""}`.toLowerCase();
+
+  if (
+    ["movie", "series", "video"].includes(metadataType) ||
+    /\b(watch|movie|film|episode|series|video)\b/.test(searchableText)
+  ) {
+    return { kind: "watch", label: "Watch reminder" };
+  }
+
+  if (
+    metadataType === "book" ||
+    /\b(read|book|article)\b/.test(searchableText)
+  ) {
+    return { kind: "read", label: "Read reminder" };
+  }
+
+  if (
+    metadataType === "course" ||
+    /\b(course|lesson|lecture|study)\b/.test(searchableText)
+  ) {
+    return { kind: "course", label: "Course reminder" };
+  }
+
+  return { kind: "general", label: "Reminder" };
+}
+
+function getPlannedForText(reminder: ReminderRead): string | null {
+  const value =
+    reminder.reminder_metadata?.planned_for_text ??
+    reminder.reminder_metadata?.planned_for ??
+    reminder.reminder_metadata?.natural_due_text;
+
+  if (typeof value !== "string") {
+    return null;
+  }
+
+  const cleaned = value.trim();
+  return cleaned || null;
+}
+
 function MobileHeader({
   theme,
   nextTheme,
@@ -2106,4 +2554,49 @@ function isWithinNextDays(value: string, days: number): boolean {
   limit.setDate(now.getDate() + days);
 
   return dueDate >= now && dueDate <= limit;
+}
+
+function isPastDate(value: string): boolean {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return false;
+  }
+
+  return date < new Date();
+}
+
+function isSameLocalDate(value: string, target: Date): boolean {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return false;
+  }
+
+  return date.toDateString() === target.toDateString();
+}
+
+function relativeTime(value: string): string {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "No valid due time";
+  }
+
+  const differenceMs = date.getTime() - Date.now();
+  const absoluteMinutes = Math.round(Math.abs(differenceMs) / 60000);
+  const suffix = differenceMs < 0 ? "ago" : "from now";
+
+  if (absoluteMinutes < 60) {
+    return `${absoluteMinutes} min ${suffix}`;
+  }
+
+  const absoluteHours = Math.round(absoluteMinutes / 60);
+
+  if (absoluteHours < 24) {
+    return `${absoluteHours} hr ${suffix}`;
+  }
+
+  const absoluteDays = Math.round(absoluteHours / 24);
+  return `${absoluteDays} day${absoluteDays === 1 ? "" : "s"} ${suffix}`;
 }
