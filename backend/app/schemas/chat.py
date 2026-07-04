@@ -41,6 +41,7 @@ class ChatResponse(BaseModel):
     created_reminder_id: int | None = None
     created_notification_id: int | None = None
     created_habit_id: int | None = None
+    created_birthday_id: int | None = None
 
     retrieval_results: list[RetrievalResult] = Field(
         default_factory=list

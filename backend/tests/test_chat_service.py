@@ -189,6 +189,7 @@ def test_chat_service_handles_basic_greeting_flow() -> None:
     assert response.created_reminder_id is None
     assert response.created_notification_id is None
     assert response.created_habit_id is None
+    assert response.created_birthday_id is None
     assert response.retrieval_results == []
     assert response.retrieved_context == "No relevant memories were found."
 
@@ -219,6 +220,7 @@ def test_chat_service_handles_basic_greeting_flow() -> None:
         "created_reminder_id": None,
         "created_notification_id": None,
         "created_habit_id": None,
+        "created_birthday_id": None,
     }
 
     assert parts["discovery_service"].last_user_message == "Hello"
@@ -1183,3 +1185,115 @@ def test_chat_service_returns_habit_clarification_without_llm() -> None:
     )
 
     assert assistant_metadata["created_habit_id"] is None
+
+
+class FakeBirthday:
+    def __init__(self, birthday_id: int) -> None:
+        self.id = birthday_id
+
+
+class FakeBirthdayService:
+    def __init__(self) -> None:
+        self.last_kwargs = None
+
+    def create_birthday(self, **kwargs):
+        self.last_kwargs = kwargs
+        return FakeBirthday(birthday_id=80)
+
+
+def make_birthday_discovery() -> DiscoveryResult:
+    return DiscoveryResult(
+        primary_intent="create_birthday",
+        memory_candidate=True,
+        memory_type="birthday",
+        importance_score=9,
+        requires_retrieval=False,
+        retrieval_targets=[],
+        requires_llm_response=True,
+        requires_action=True,
+        action_type="create_birthday",
+        entities=["Anika", "July 12"],
+        keywords=["birthday"],
+        sensitive_data_detected=False,
+        sensitive_data_types=[],
+        should_store=True,
+        reasoning="User wants to save a birthday.",
+    )
+
+
+def make_birthday_extraction() -> MemoryExtractionResult:
+    return MemoryExtractionResult(
+        raw_input="Remember Anika's birthday is July 12.",
+        summary="Anika's birthday is July 12.",
+        intent="create_birthday",
+        memory_type="birthday",
+        importance_score=9,
+        confidence_score=0.95,
+        entities=[],
+        keywords=["birthday", "anika"],
+        metadata={
+            "name": "Anika",
+            "birth_month": 7,
+            "birth_day": 12,
+            "relationship": "friend",
+            "timezone": "Asia/Kolkata",
+            "reminder_days_before": [7, 1, 0],
+            "reminder_time": "09:00:00",
+            "leap_day_policy": "february_28",
+        },
+    )
+
+
+def test_chat_service_creates_birthday_with_deterministic_response() -> None:
+    current_datetime = datetime(2026, 7, 3, 10, 0, 0)
+    conversation_service = FakeConversationService()
+    birthday_service = FakeBirthdayService()
+
+    service = ChatService(
+        conversation_service=conversation_service,
+        discovery_service=FakeDiscoveryService(
+            discovery=make_birthday_discovery()
+        ),
+        memory_extraction_service=(
+            FakeMemoryExtractionServiceWithResult(
+                extraction=make_birthday_extraction()
+            )
+        ),
+        memory_service=FakeMemoryServiceWithSave(),
+        retrieval_service=FakeRetrievalService(),
+        context_builder=FakeContextBuilder(),
+        response_generation_service=(
+            FailingResponseGenerationService()
+        ),
+        birthday_service=birthday_service,
+    )
+
+    response = service.handle_message(
+        request=ChatRequest(
+            message="Remember Anika's birthday is July 12.",
+            user_id=1,
+        ),
+        current_datetime=current_datetime,
+    )
+
+    assert response.saved_memory_id == 20
+    assert response.created_birthday_id == 80
+    assert response.assistant_response == "Birthday saved successfully."
+
+    assert birthday_service.last_kwargs["name"] == "Anika"
+    assert birthday_service.last_kwargs["birth_month"] == 7
+    assert birthday_service.last_kwargs["birth_day"] == 12
+    assert birthday_service.last_kwargs["relationship"] == "friend"
+    assert birthday_service.last_kwargs["timezone"] == "Asia/Kolkata"
+    assert birthday_service.last_kwargs["source_message_id"] == 10
+    assert birthday_service.last_kwargs["source_memory_id"] == 20
+    assert birthday_service.last_kwargs["user_id"] == 1
+
+    assistant_metadata = (
+        conversation_service.saved_messages[1][
+            "message_metadata"
+        ]
+    )
+
+    assert assistant_metadata["created_birthday_id"] == 80
+    assert assistant_metadata["saved_memory_id"] == 20

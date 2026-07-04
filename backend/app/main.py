@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from backend.app.api.routes.admin import router as admin_router
 from backend.app.api.routes.chat import router as chat_router
 from backend.app.api.routes.habits import router as habits_router
 from backend.app.api.routes.memories import router as memories_router
@@ -76,6 +77,7 @@ app.add_middleware(
 )
 
 app.include_router(chat_router)
+app.include_router(admin_router)
 app.include_router(tasks_router)
 app.include_router(watchlist_router)
 app.include_router(memories_router)

@@ -2,7 +2,13 @@
 
 import Image from "next/image";
 import { useCallback, useEffect, useState } from "react";
-import type { ComponentType, SVGProps } from "react";
+import type {
+  ComponentType,
+  Dispatch,
+  FormEvent,
+  SetStateAction,
+  SVGProps
+} from "react";
 import {
   AlertCircle,
   Activity,
@@ -25,6 +31,7 @@ import {
   Search,
   Send,
   Settings,
+  Shield,
   Sparkles,
   Sun,
   Target,
@@ -42,7 +49,8 @@ type ModuleLabel =
   | "Emails"
   | "Tasks"
   | "Reminders"
-  | "Birthdays";
+  | "Birthdays"
+  | "Admin";
 
 type EmailAccount = {
   id: number;
@@ -77,6 +85,16 @@ type EmailMessage = {
   summary?: string | null;
   snippet?: string | null;
   email_url?: string | null;
+};
+
+type AdminUserRead = {
+  id: number;
+  email: string;
+  display_name: string;
+  role: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
 };
 
 type DailyBriefingItem = {
@@ -220,6 +238,55 @@ type ReminderRead = {
   reminder_metadata?: Record<string, unknown> | null;
 };
 
+type BirthdayRead = {
+  id: number;
+  user_id: number;
+  name: string;
+  birth_month: number;
+  birth_day: number;
+  birth_year?: number | null;
+  relationship?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  notes?: string | null;
+  timezone: string;
+  reminder_days_before: number[];
+  reminder_time: string;
+  leap_day_policy: string;
+  status: "active" | "archived" | string;
+  created_at: string;
+  updated_at: string;
+  archived_at?: string | null;
+  birthday_metadata?: Record<string, unknown> | null;
+};
+
+type BirthdayUpcomingRead = BirthdayRead & {
+  as_of_date: string;
+  next_occurrence: string;
+  days_until: number;
+  turning_age?: number | null;
+};
+
+type ChatApiResponse = {
+  assistant_response: string;
+  conversation_id: number;
+  user_message_id: number;
+  assistant_message_id?: number | null;
+  saved_memory_id?: number | null;
+  created_task_id?: number | null;
+  created_watchlist_item_id?: number | null;
+  created_reminder_id?: number | null;
+  created_notification_id?: number | null;
+  created_habit_id?: number | null;
+  created_birthday_id?: number | null;
+};
+
+type ChatThreadMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+};
+
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000";
 
@@ -233,7 +300,8 @@ const modules: Array<{ label: ModuleLabel; icon: IconType }> = [
   { label: "Emails", icon: Inbox },
   { label: "Tasks", icon: Target },
   { label: "Reminders", icon: Clock3 },
-  { label: "Birthdays", icon: Cake }
+  { label: "Birthdays", icon: Cake },
+  { label: "Admin", icon: Shield }
 ];
 
 const sessionItems = [
@@ -261,6 +329,13 @@ export default function Home() {
   const [showIntro, setShowIntro] = useState(true);
   const [theme, setTheme] = useState<ThemeMode>("dark");
   const [activeModule, setActiveModule] = useState<ModuleLabel>("Chat");
+  const [chatConversationId, setChatConversationId] = useState<number | null>(
+    null
+  );
+  const [chatMessages, setChatMessages] = useState<ChatThreadMessage[]>([]);
+  const [chatDraft, setChatDraft] = useState("");
+  const [chatSending, setChatSending] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
 
   useEffect(() => {
     const introTimer = window.setTimeout(() => {
@@ -288,15 +363,15 @@ export default function Home() {
           setTheme={setTheme}
         />
 
-        <section className="flex min-w-0 flex-1 flex-col">
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col">
           <MobileHeader
             theme={theme}
             nextTheme={nextTheme}
             setTheme={setTheme}
           />
 
-          <div className="flex min-h-0 flex-1 flex-col px-4 pb-4 pt-5 sm:px-6 lg:px-8">
-            <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 pb-4 pt-5 sm:px-6 lg:px-8">
+            <div className="mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col">
               {activeModule === "Emails" ? (
                 <EmailWorkspace />
               ) : activeModule === "Daily Briefing" ? (
@@ -307,8 +382,24 @@ export default function Home() {
                 <TaskWorkspace />
               ) : activeModule === "Reminders" ? (
                 <ReminderWorkspace />
+              ) : activeModule === "Birthdays" ? (
+                <BirthdayWorkspace />
+              ) : activeModule === "Admin" ? (
+                <AdminWorkspace />
               ) : (
-                <ChatHome />
+                <ChatHome
+                  conversationId={chatConversationId}
+                  draft={chatDraft}
+                  error={chatError}
+                  messages={chatMessages}
+                  sending={chatSending}
+                  setActiveModule={setActiveModule}
+                  setConversationId={setChatConversationId}
+                  setDraft={setChatDraft}
+                  setError={setChatError}
+                  setMessages={setChatMessages}
+                  setSending={setChatSending}
+                />
               )}
             </div>
           </div>
@@ -407,32 +498,156 @@ function Sidebar({
   );
 }
 
-function ChatHome() {
+function ChatHome({
+  conversationId,
+  draft,
+  error,
+  messages,
+  sending,
+  setActiveModule,
+  setConversationId,
+  setDraft,
+  setError,
+  setMessages,
+  setSending
+}: {
+  conversationId: number | null;
+  draft: string;
+  error: string | null;
+  messages: ChatThreadMessage[];
+  sending: boolean;
+  setActiveModule: (module: ModuleLabel) => void;
+  setConversationId: Dispatch<SetStateAction<number | null>>;
+  setDraft: Dispatch<SetStateAction<string>>;
+  setError: Dispatch<SetStateAction<string | null>>;
+  setMessages: Dispatch<SetStateAction<ChatThreadMessage[]>>;
+  setSending: Dispatch<SetStateAction<boolean>>;
+}) {
+  async function sendMessage(message: string) {
+    const cleanedMessage = message.trim();
+
+    if (!cleanedMessage || sending) {
+      return;
+    }
+
+    const optimisticUserMessage: ChatThreadMessage = {
+      id: `user-${Date.now()}`,
+      role: "user",
+      content: cleanedMessage
+    };
+
+    setMessages((currentMessages) => [
+      ...currentMessages,
+      optimisticUserMessage
+    ]);
+    setDraft("");
+    setSending(true);
+    setError(null);
+
+    try {
+      const response = await apiPost<ChatApiResponse>("/chat", {
+        message: cleanedMessage,
+        conversation_id: conversationId,
+        user_id: 1
+      });
+
+      setConversationId(response.conversation_id);
+      setMessages((currentMessages) => [
+        ...currentMessages,
+        {
+          id: `assistant-${response.assistant_message_id ?? Date.now()}`,
+          role: "assistant",
+          content: response.assistant_response
+        }
+      ]);
+
+      if (response.created_habit_id) {
+        setActiveModule("Habits");
+      } else if (response.created_birthday_id) {
+        setActiveModule("Birthdays");
+      } else if (response.created_reminder_id) {
+        setActiveModule("Reminders");
+      } else if (response.created_task_id) {
+        setActiveModule("Tasks");
+      }
+    } catch (caughtError) {
+      setError(errorMessage(caughtError, "chat"));
+    } finally {
+      setSending(false);
+    }
+  }
+
   return (
     <>
-      <section className="flex min-h-0 flex-1 flex-col items-center justify-center py-8 text-center sm:py-10">
-        <div className="mb-7">
-          <MemoraLogo size="large" />
-        </div>
+      <section className="flex h-full min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto overscroll-contain py-8 text-center sm:py-10">
+        {messages.length === 0 ? (
+          <>
+            <div className="mb-7">
+              <MemoraLogo size="large" />
+            </div>
 
-        <p className="text-sm font-medium uppercase tracking-[0.18em] text-[var(--accent)]">
-          Personal Assistant
-        </p>
-        <h1 className="mt-4 max-w-3xl text-3xl font-semibold leading-tight text-[var(--text-strong)] sm:text-5xl">
-          Ready when you are.
-        </h1>
-        <p className="mt-3 max-w-2xl text-sm leading-6 text-[var(--text-muted)] sm:text-base">
-          Ask Memora to remember, retrieve, schedule, summarize, track, or brief
-          your day.
-        </p>
+            <p className="text-sm font-medium uppercase tracking-[0.18em] text-[var(--accent)]">
+              Personal Assistant
+            </p>
+            <h1 className="mt-4 max-w-3xl text-3xl font-semibold leading-tight text-[var(--text-strong)] sm:text-5xl">
+              Ready when you are.
+            </h1>
+            <p className="mt-3 max-w-2xl text-sm leading-6 text-[var(--text-muted)] sm:text-base">
+              Ask Memora to remember, retrieve, schedule, summarize, track, or
+              brief your day.
+            </p>
+          </>
+        ) : (
+          <div className="mb-5 flex w-full max-w-3xl flex-1 flex-col justify-end space-y-3 text-left">
+            {messages.map((message) => (
+              <div
+                key={message.id}
+                className={`flex ${
+                  message.role === "user" ? "justify-end" : "justify-start"
+                }`}
+              >
+                <div
+                  className={`max-w-[86%] rounded-lg border border-[var(--border-soft)] px-4 py-3 text-sm leading-6 shadow-surface ${
+                    message.role === "user"
+                      ? "bg-[var(--send-bg)] text-[var(--send-text)]"
+                      : "bg-[var(--surface-soft)] text-[var(--text-primary)]"
+                  }`}
+                >
+                  {message.content}
+                </div>
+              </div>
+            ))}
+            {sending ? (
+              <div className="flex justify-start">
+                <div className="inline-flex items-center gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--text-muted)] shadow-surface">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Memora is thinking
+                </div>
+              </div>
+            ) : null}
+          </div>
+        )}
 
-        <ChatComposer />
+        {error ? (
+          <div className="mb-3 flex w-full max-w-3xl items-start gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-3 text-left text-sm text-[var(--text-primary)]">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
+            <span>{error}</span>
+          </div>
+        ) : null}
+
+        <ChatComposer
+          draft={draft}
+          sending={sending}
+          setDraft={setDraft}
+          onSend={sendMessage}
+        />
 
         <div className="mt-5 flex w-full max-w-3xl flex-wrap justify-center gap-2">
           {quickActions.map((action) => (
             <button
               key={action}
               type="button"
+              onClick={() => setDraft(action)}
               className="rounded-full border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 py-2 text-sm text-[var(--text-primary)] transition hover:border-[var(--accent)] hover:bg-[var(--surface-hover)]"
             >
               {action}
@@ -557,7 +772,7 @@ function EmailWorkspace() {
   ];
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col overflow-y-auto py-5 pr-1">
+    <section className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain py-5">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent)]">
@@ -679,7 +894,7 @@ function EmailWorkspace() {
             </div>
           </div>
 
-          <div className="mt-4 max-h-[360px] space-y-3 overflow-y-auto pr-1">
+          <div className="mt-4 max-h-[360px] space-y-3 overflow-y-auto overscroll-contain">
             {loading ? (
               <EmailEmptyState text="Loading email intelligence..." />
             ) : messages.length === 0 ? (
@@ -845,7 +1060,7 @@ function DailyBriefingWorkspace() {
   const sourceEntries = Object.entries(briefing?.source_counts ?? {});
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col py-5">
+    <section className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain py-5">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent)]">
@@ -1175,7 +1390,7 @@ function HabitWorkspace() {
   ];
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col py-5">
+    <section className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain py-5">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent)]">
@@ -1212,7 +1427,7 @@ function HabitWorkspace() {
         </div>
       ) : null}
 
-      <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="hidden">
         {stats.map(([label, value]) => (
           <div
             key={label}
@@ -1226,7 +1441,7 @@ function HabitWorkspace() {
         ))}
       </div>
 
-      <div className="mt-4 grid gap-4 pb-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(300px,0.7fr)]">
+      <div className="mt-5 pb-6">
         <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl">
           <div className="flex items-center justify-between gap-3">
             <div>
@@ -1568,7 +1783,7 @@ function TaskWorkspace() {
   ];
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col overflow-y-auto py-5 pr-1">
+    <section className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain py-5">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent)]">
@@ -1829,9 +2044,6 @@ function TaskEmptyState({ text }: { text: string }) {
 
 function ReminderWorkspace() {
   const [reminders, setReminders] = useState<ReminderRead[]>([]);
-  const [statusFilter, setStatusFilter] = useState<
-    "open" | "pending" | "completed" | "all"
-  >("open");
   const [loading, setLoading] = useState(true);
   const [busyReminderId, setBusyReminderId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1856,6 +2068,24 @@ function ReminderWorkspace() {
     reminder: ReminderRead,
     action: "complete" | "mark_pending" | "archive"
   ) {
+    if (action === "archive") {
+      const firstConfirmation = window.confirm(
+        `Cancel "${reminder.title}"? It will be removed from this reminder list.`
+      );
+
+      if (!firstConfirmation) {
+        return;
+      }
+
+      const secondConfirmation = window.confirm(
+        "Are you sure? This reminder will be archived."
+      );
+
+      if (!secondConfirmation) {
+        return;
+      }
+    }
+
     setBusyReminderId(reminder.id);
     setError(null);
 
@@ -1875,54 +2105,29 @@ function ReminderWorkspace() {
     void loadReminders();
   }, [loadReminders]);
 
+  const sortedReminders = [...reminders].sort(
+    (firstReminder, secondReminder) =>
+      new Date(firstReminder.due_at).getTime() -
+      new Date(secondReminder.due_at).getTime()
+  );
   const pendingReminders = reminders.filter(
     (reminder) => reminder.status === "pending"
   );
-  const visibleReminders = reminders.filter((reminder) => {
-    if (statusFilter === "all") {
-      return true;
-    }
-
-    if (statusFilter === "open") {
-      return reminder.status !== "completed";
-    }
-
-    return reminder.status === statusFilter;
-  });
-  const overdueCount = pendingReminders.filter((reminder) =>
-    isPastDate(reminder.due_at)
-  ).length;
-  const dueTodayCount = pendingReminders.filter((reminder) =>
-    isSameLocalDate(reminder.due_at, new Date())
-  ).length;
-  const urgentCount = pendingReminders.filter(
-    (reminder) => reminder.priority === "urgent"
-  ).length;
-  const upcomingCount = pendingReminders.filter((reminder) =>
-    isWithinNextDays(reminder.due_at, 7)
-  ).length;
-
-  const stats = [
-    ["Pending", pendingReminders.length],
-    ["Due today", dueTodayCount],
-    ["Overdue", overdueCount],
-    ["Urgent", urgentCount],
-    ["Upcoming", upcomingCount]
-  ];
+  const stats: Array<[string, number]> = [];
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col overflow-y-auto py-5 pr-1">
+    <section className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain py-5">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent)]">
             Reminders
           </p>
           <h1 className="mt-3 text-3xl font-semibold text-[var(--text-strong)] sm:text-4xl">
-            Time-sensitive things, kept visible.
+            Never let important plans slip.
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--text-muted)]">
-            Track what is due, what is overdue, and what can be cleared from
-            your day.
+            Add reminders from chat, keep due plans visible, and tick them off
+            when they are done.
           </p>
         </div>
 
@@ -1962,39 +2167,23 @@ function ReminderWorkspace() {
         ))}
       </div>
 
-      <div className="mt-4 flex flex-wrap gap-2">
-        {(["open", "pending", "completed", "all"] as const).map((filter) => (
-          <button
-            key={filter}
-            type="button"
-            onClick={() => setStatusFilter(filter)}
-            className={`rounded-full border px-3 py-2 text-sm font-medium capitalize transition ${
-              statusFilter === filter
-                ? "border-[var(--accent)] bg-[var(--active-bg)] text-[var(--active-text)]"
-                : "border-[var(--border-soft)] bg-[var(--surface-soft)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-            }`}
-          >
-            {filter}
-          </button>
-        ))}
-      </div>
-
       <div className="mt-4 grid gap-4 pb-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(300px,0.7fr)]">
         <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl">
           <h2 className="text-lg font-semibold text-[var(--text-strong)]">
-            Reminder list
+            All reminders
           </h2>
           <p className="mt-1 text-sm text-[var(--text-muted)]">
-            Complete reminders when handled, or move them back to pending.
+            Use the checkbox when a reminder is done. Cancel only when you no
+            longer want to keep it.
           </p>
 
           <div className="mt-4 space-y-3">
             {loading ? (
               <ReminderEmptyState text="Loading reminders..." />
-            ) : visibleReminders.length === 0 ? (
-              <ReminderEmptyState text="No reminders match this filter." />
+            ) : sortedReminders.length === 0 ? (
+              <ReminderEmptyState text="No reminders yet. Add one from chat and it will appear here." />
             ) : (
-              visibleReminders.map((reminder) => (
+              sortedReminders.map((reminder) => (
                 <ReminderCard
                   key={reminder.id}
                   reminder={reminder}
@@ -2006,16 +2195,16 @@ function ReminderWorkspace() {
           </div>
         </div>
 
-        <div className="space-y-4">
+        <div className="hidden">
           <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl">
             <h2 className="text-lg font-semibold text-[var(--text-strong)]">
-              Created from chat
+              How this page works
             </h2>
             <p className="mt-1 text-sm text-[var(--text-muted)]">
-              Tell Memora what to remind you about. This page reflects those
-              reminders and lets you tick them off when done.
+              Reminders are added from chat. Pending reminders stay here until
+              you complete or cancel them.
             </p>
-            <div className="mt-4 rounded-lg bg-[var(--surface)] p-3 text-sm leading-6 text-[var(--text-secondary)]">
+            <div className="hidden">
               Example: “Remind me to watch Fight Club this weekend.”
             </div>
           </div>
@@ -2089,7 +2278,7 @@ function ReminderCard({
           aria-label={
             completed
               ? `Move ${reminder.title} back to pending`
-              : `Complete ${reminder.title}`
+              : `Mark ${reminder.title} as done early`
           }
           className={`grid h-11 w-11 shrink-0 place-items-center rounded-lg border text-[var(--text-strong)] transition disabled:cursor-not-allowed disabled:opacity-55 ${
             completed
@@ -2132,12 +2321,67 @@ function ReminderCard({
                 </p>
               ) : null}
             </div>
+
+            <button
+              type="button"
+              onClick={() => void onAction(reminder, "archive")}
+              disabled={busy}
+              className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 text-sm font-medium text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-55"
+            >
+              Cancel
+            </button>
           </div>
 
           <ReminderMeta reminder={reminder} />
         </div>
       </div>
     </article>
+  );
+}
+
+function ReminderGroup({
+  title,
+  description,
+  reminders,
+  busyReminderId,
+  onAction
+}: {
+  title: string;
+  description: string;
+  reminders: ReminderRead[];
+  busyReminderId: number | null;
+  onAction: (
+    reminder: ReminderRead,
+    action: "complete" | "mark_pending" | "archive"
+  ) => Promise<void>;
+}) {
+  return (
+    <section>
+      <div className="mb-3 flex items-end justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold uppercase tracking-[0.14em] text-[var(--accent)]">
+            {title}
+          </h3>
+          <p className="mt-1 text-xs text-[var(--text-muted)]">
+            {description}
+          </p>
+        </div>
+        <span className="rounded-full bg-[var(--surface)] px-2 py-1 text-xs font-semibold text-[var(--text-muted)]">
+          {reminders.length}
+        </span>
+      </div>
+
+      <div className="space-y-3">
+        {reminders.map((reminder) => (
+          <ReminderCard
+            key={reminder.id}
+            reminder={reminder}
+            busy={busyReminderId === reminder.id}
+            onAction={onAction}
+          />
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -2257,6 +2501,497 @@ function getPlannedForText(reminder: ReminderRead): string | null {
   return cleaned || null;
 }
 
+function BirthdayWorkspace() {
+  const [birthdays, setBirthdays] = useState<BirthdayRead[]>([]);
+  const [upcomingBirthdays, setUpcomingBirthdays] = useState<
+    BirthdayUpcomingRead[]
+  >([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadBirthdays = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+
+    try {
+      const asOfDate = todayInTimezone(DEFAULT_TIMEZONE);
+      const [nextBirthdays, nextUpcomingBirthdays] = await Promise.all([
+        apiGet<BirthdayRead[]>(
+          "/birthdays?status=active&include_archived=false&limit=50"
+        ),
+        apiGet<BirthdayUpcomingRead[]>(
+          `/birthdays/upcoming?as_of_date=${asOfDate}&upcoming_days=90&limit=50`
+        )
+      ]);
+
+      setBirthdays(nextBirthdays);
+      setUpcomingBirthdays(nextUpcomingBirthdays);
+    } catch (caughtError) {
+      setError(errorMessage(caughtError, "birthdays"));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadBirthdays();
+  }, [loadBirthdays]);
+
+  const todayCount = upcomingBirthdays.filter(
+    (birthday) => birthday.days_until === 0
+  ).length;
+  const weekCount = upcomingBirthdays.filter(
+    (birthday) => birthday.days_until >= 0 && birthday.days_until <= 7
+  ).length;
+  const contactCount = birthdays.filter(
+    (birthday) => birthday.email || birthday.phone
+  ).length;
+  const relationshipCount = new Set(
+    birthdays
+      .map((birthday) => birthday.relationship?.trim().toLowerCase())
+      .filter(Boolean)
+  ).size;
+
+  const stats = [
+    ["Saved", birthdays.length],
+    ["Today", todayCount],
+    ["This week", weekCount],
+    ["With contact", contactCount],
+    ["Groups", relationshipCount]
+  ];
+
+  return (
+    <section className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain py-5">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent)]">
+            Birthdays
+          </p>
+          <h1 className="mt-3 text-3xl font-semibold text-[var(--text-strong)] sm:text-4xl">
+            Never miss the people who matter.
+          </h1>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--text-muted)]">
+            Memora keeps birthdays from chat visible, grouped by what is coming
+            soon, and ready for daily briefings.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void loadBirthdays()}
+          disabled={loading}
+          className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 text-sm font-medium text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {loading ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <RefreshCw className="h-4 w-4" />
+          )}
+          Refresh
+        </button>
+      </div>
+
+      {error ? (
+        <div className="mt-4 flex items-start gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-3 text-sm text-[var(--text-primary)]">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
+          <span>{error}</span>
+        </div>
+      ) : null}
+
+      <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        {stats.map(([label, value]) => (
+          <div
+            key={label}
+            className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl"
+          >
+            <p className="text-2xl font-semibold text-[var(--text-strong)]">
+              {loading ? "..." : value}
+            </p>
+            <p className="mt-2 text-sm text-[var(--text-muted)]">{label}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-5 grid gap-4 pb-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(300px,0.7fr)]">
+        <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl">
+          <h2 className="text-lg font-semibold text-[var(--text-strong)]">
+            Upcoming birthdays
+          </h2>
+          <p className="mt-1 text-sm text-[var(--text-muted)]">
+            Sorted by the next 90 days so important dates stay in sight.
+          </p>
+
+          <div className="mt-4 space-y-3">
+            {loading ? (
+              <BirthdayEmptyState text="Loading birthdays..." />
+            ) : upcomingBirthdays.length === 0 ? (
+              <BirthdayEmptyState text="No upcoming birthdays found yet. Add one from chat and it will appear here." />
+            ) : (
+              upcomingBirthdays.map((birthday) => (
+                <BirthdayUpcomingCard key={birthday.id} birthday={birthday} />
+              ))
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-4">
+          <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl">
+            <h2 className="text-lg font-semibold text-[var(--text-strong)]">
+              Created from chat
+            </h2>
+            <p className="mt-1 text-sm text-[var(--text-muted)]">
+              Tell Memora a birthday naturally. The backend stores the person,
+              reminder rules, contact details, and leap-day policy.
+            </p>
+            <div className="mt-4 rounded-lg bg-[var(--surface)] p-3 text-sm leading-6 text-[var(--text-secondary)]">
+              Example: &quot;Remember Anika&apos;s birthday is on March 12.&quot;
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl">
+            <h2 className="text-lg font-semibold text-[var(--text-strong)]">
+              Saved people
+            </h2>
+            <p className="mt-1 text-sm text-[var(--text-muted)]">
+              Active birthday records currently tracked by Memora.
+            </p>
+
+            <div className="mt-4 space-y-3">
+              {loading ? (
+                <BirthdayEmptyState text="Loading saved people..." />
+              ) : birthdays.length === 0 ? (
+                <BirthdayEmptyState text="No saved birthdays yet." />
+              ) : (
+                birthdays.map((birthday) => (
+                  <BirthdayPersonRow key={birthday.id} birthday={birthday} />
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function BirthdayUpcomingCard({
+  birthday
+}: {
+  birthday: BirthdayUpcomingRead;
+}) {
+  const dueLabel =
+    birthday.days_until === 0
+      ? "Today"
+      : birthday.days_until === 1
+        ? "Tomorrow"
+        : `In ${birthday.days_until} days`;
+
+  return (
+    <article className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-4">
+      <div className="flex items-start gap-4">
+        <div className="grid h-12 w-12 shrink-0 place-items-center rounded-lg bg-[var(--surface-soft)] text-[var(--accent)]">
+          <Cake className="h-5 w-5" />
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0">
+              <h3 className="truncate text-base font-semibold text-[var(--text-strong)]">
+                {birthday.name}
+              </h3>
+              <p className="mt-1 text-sm text-[var(--text-secondary)]">
+                {formatDate(birthday.next_occurrence)}
+                {birthday.turning_age ? `, turning ${birthday.turning_age}` : ""}
+              </p>
+            </div>
+            <span className="w-fit rounded-full bg-[var(--surface-soft)] px-3 py-1 text-xs font-semibold text-[var(--accent)]">
+              {dueLabel}
+            </span>
+          </div>
+
+          <BirthdayMeta birthday={birthday} />
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function BirthdayPersonRow({ birthday }: { birthday: BirthdayRead }) {
+  return (
+    <article className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold text-[var(--text-strong)]">
+            {birthday.name}
+          </p>
+          <p className="mt-1 text-xs text-[var(--text-muted)]">
+            {formatBirthdayDate(birthday.birth_month, birthday.birth_day)}
+            {birthday.birth_year ? `, ${birthday.birth_year}` : ""}
+          </p>
+        </div>
+        <Cake className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+      </div>
+      <BirthdayMeta birthday={birthday} compact />
+    </article>
+  );
+}
+
+function BirthdayMeta({
+  birthday,
+  compact = false
+}: {
+  birthday: BirthdayRead;
+  compact?: boolean;
+}) {
+  return (
+    <div
+      className={`flex flex-wrap gap-2 text-xs text-[var(--text-muted)] ${
+        compact ? "mt-3" : "mt-4"
+      }`}
+    >
+      {birthday.relationship ? (
+        <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 capitalize">
+          {birthday.relationship}
+        </span>
+      ) : null}
+      {birthday.email ? (
+        <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1">
+          Email saved
+        </span>
+      ) : null}
+      {birthday.phone ? (
+        <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1">
+          Phone saved
+        </span>
+      ) : null}
+      {birthday.reminder_days_before.length > 0 ? (
+        <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1">
+          Reminds {birthday.reminder_days_before.join(", ")} day
+          {birthday.reminder_days_before.length === 1 ? "" : "s"} before
+        </span>
+      ) : null}
+      <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1">
+        {formatTime(birthday.reminder_time)}
+      </span>
+    </div>
+  );
+}
+
+function BirthdayEmptyState({ text }: { text: string }) {
+  return (
+    <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-4 text-sm text-[var(--text-muted)]">
+      {text}
+    </div>
+  );
+}
+
+function AdminWorkspace() {
+  const [admin, setAdmin] = useState<AdminUserRead | null>(null);
+  const [users, setUsers] = useState<AdminUserRead[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadAdminPanel = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+
+    try {
+      const [nextAdmin, nextUsers] = await Promise.all([
+        apiGet<AdminUserRead>("/admin/me"),
+        apiGet<AdminUserRead[]>("/admin/users?include_inactive=true&limit=50")
+      ]);
+
+      setAdmin(nextAdmin);
+      setUsers(nextUsers);
+    } catch (caughtError) {
+      setError(errorMessage(caughtError, "admin controls"));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAdminPanel();
+  }, [loadAdminPanel]);
+
+  const activeUsers = users.filter((user) => user.is_active).length;
+  const inactiveUsers = users.length - activeUsers;
+  const adminUsers = users.filter((user) => user.role === "admin").length;
+
+  const stats = [
+    ["Total users", users.length],
+    ["Active", activeUsers],
+    ["Inactive", inactiveUsers],
+    ["Admins", adminUsers]
+  ];
+
+  return (
+    <section className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain py-5">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent)]">
+            Admin
+          </p>
+          <h1 className="mt-3 text-3xl font-semibold text-[var(--text-strong)] sm:text-4xl">
+            Control Memora from the real admin account.
+          </h1>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--text-muted)]">
+            Phase 1 uses the seeded admin user while the backend stays ready for
+            JWT-based accounts later.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void loadAdminPanel()}
+          disabled={loading}
+          className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 text-sm font-medium text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {loading ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <RefreshCw className="h-4 w-4" />
+          )}
+          Refresh
+        </button>
+      </div>
+
+      {error ? (
+        <div className="mt-4 flex items-start gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-3 text-sm text-[var(--text-primary)]">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
+          <span>{error}</span>
+        </div>
+      ) : null}
+
+      <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {stats.map(([label, value]) => (
+          <div
+            key={label}
+            className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl"
+          >
+            <p className="text-2xl font-semibold text-[var(--text-strong)]">
+              {loading ? "..." : value}
+            </p>
+            <p className="mt-2 text-sm text-[var(--text-muted)]">{label}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-5 grid gap-4 pb-6 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
+        <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl">
+          <h2 className="text-lg font-semibold text-[var(--text-strong)]">
+            Current admin
+          </h2>
+          <p className="mt-1 text-sm text-[var(--text-muted)]">
+            This is the account Memora is using for local Phase 1 operations.
+          </p>
+
+          <div className="mt-4">
+            {loading ? (
+              <AdminEmptyState text="Loading admin account..." />
+            ) : admin ? (
+              <AdminUserCard user={admin} highlighted />
+            ) : (
+              <AdminEmptyState text="No admin account returned by the backend." />
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <h2 className="text-lg font-semibold text-[var(--text-strong)]">
+                Users
+              </h2>
+              <p className="mt-1 text-sm text-[var(--text-muted)]">
+                Real database users visible to the current admin.
+              </p>
+            </div>
+            <span className="w-fit rounded-full bg-[var(--surface)] px-3 py-1 text-xs font-semibold text-[var(--accent)]">
+              Limit 50
+            </span>
+          </div>
+
+          <div className="mt-4 space-y-3">
+            {loading ? (
+              <AdminEmptyState text="Loading users..." />
+            ) : users.length === 0 ? (
+              <AdminEmptyState text="No users found." />
+            ) : (
+              users.map((user) => <AdminUserCard key={user.id} user={user} />)
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function AdminUserCard({
+  user,
+  highlighted = false
+}: {
+  user: AdminUserRead;
+  highlighted?: boolean;
+}) {
+  return (
+    <article
+      className={`rounded-lg border p-4 ${
+        highlighted
+          ? "border-[var(--accent)] bg-[var(--surface)]"
+          : "border-[var(--border-soft)] bg-[var(--surface)]"
+      }`}
+    >
+      <div className="flex items-start gap-4">
+        <div className="grid h-12 w-12 shrink-0 place-items-center rounded-lg bg-[var(--surface-soft)] text-[var(--accent)]">
+          <Shield className="h-5 w-5" />
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0">
+              <h3 className="truncate text-base font-semibold text-[var(--text-strong)]">
+                {user.display_name}
+              </h3>
+              <p className="mt-1 truncate text-sm text-[var(--text-secondary)]">
+                {user.email}
+              </p>
+            </div>
+
+            <div className="flex shrink-0 flex-wrap gap-2">
+              <span className="rounded-full bg-[var(--surface-soft)] px-3 py-1 text-xs font-semibold capitalize text-[var(--accent)]">
+                {user.role}
+              </span>
+              <span
+                className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                  user.is_active
+                    ? "bg-[var(--send-bg)] text-[var(--send-text)]"
+                    : "bg-[var(--surface-soft)] text-[var(--text-muted)]"
+                }`}
+              >
+                {user.is_active ? "Active" : "Inactive"}
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-4 grid gap-2 text-xs text-[var(--text-muted)] sm:grid-cols-2">
+            <span>Created {formatDateTime(user.created_at)}</span>
+            <span>Updated {formatDateTime(user.updated_at)}</span>
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function AdminEmptyState({ text }: { text: string }) {
+  return (
+    <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-4 text-sm text-[var(--text-muted)]">
+      {text}
+    </div>
+  );
+}
+
 function MobileHeader({
   theme,
   nextTheme,
@@ -2296,9 +3031,24 @@ function MobileHeader({
   );
 }
 
-function ChatComposer() {
+function ChatComposer({
+  draft,
+  sending,
+  setDraft,
+  onSend
+}: {
+  draft: string;
+  sending: boolean;
+  setDraft: (value: string) => void;
+  onSend: (message: string) => Promise<void>;
+}) {
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void onSend(draft);
+  }
+
   return (
-    <form className="mt-8 w-full max-w-3xl" action="#">
+    <form className="mt-8 w-full max-w-3xl" onSubmit={handleSubmit}>
       <div className="rounded-[28px] border border-[var(--border-soft)] bg-[var(--composer-bg)] p-2 shadow-[0_22px_80px_rgba(0,0,0,0.38)] backdrop-blur-2xl">
         <div className="flex items-end gap-2">
           <button
@@ -2312,6 +3062,15 @@ function ChatComposer() {
             rows={1}
             aria-label="Message Memora"
             placeholder="Message Memora"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                void onSend(draft);
+              }
+            }}
+            disabled={sending}
             className="max-h-32 min-h-11 flex-1 resize-none bg-transparent px-1 py-3 text-base text-[var(--text-strong)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
           <button
@@ -2324,9 +3083,14 @@ function ChatComposer() {
           <button
             type="submit"
             aria-label="Send message"
-            className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--send-bg)] text-[var(--send-text)] transition hover:opacity-90"
+            disabled={sending || !draft.trim()}
+            className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--send-bg)] text-[var(--send-text)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
           >
-            <Send className="h-5 w-5" />
+            {sending ? (
+              <Loader2 className="h-5 w-5 animate-spin" />
+            ) : (
+              <Send className="h-5 w-5" />
+            )}
           </button>
         </div>
       </div>
@@ -2507,6 +3271,13 @@ function formatDate(value: string): string {
   }).format(new Date(value));
 }
 
+function formatBirthdayDate(month: number, day: number): string {
+  return new Intl.DateTimeFormat("en", {
+    day: "numeric",
+    month: "long"
+  }).format(new Date(2000, month - 1, day));
+}
+
 function formatDateTime(value: string): string {
   return new Intl.DateTimeFormat("en", {
     day: "numeric",
@@ -2574,6 +3345,13 @@ function isSameLocalDate(value: string, target: Date): boolean {
   }
 
   return date.toDateString() === target.toDateString();
+}
+
+function isTomorrowLocalDate(value: string): boolean {
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+
+  return isSameLocalDate(value, tomorrow);
 }
 
 function relativeTime(value: string): string {

@@ -196,6 +196,53 @@ def make_habit_discovery_result() -> DiscoveryResult:
     )
 
 
+def make_birthday_discovery_result() -> DiscoveryResult:
+    return DiscoveryResult(
+        primary_intent="create_birthday",
+        memory_candidate=True,
+        memory_type="birthday",
+        importance_score=9,
+        requires_retrieval=False,
+        retrieval_targets=[],
+        requires_llm_response=True,
+        requires_action=True,
+        action_type="create_birthday",
+        entities=["Anika", "July 12"],
+        keywords=["birthday"],
+        sensitive_data_detected=False,
+        sensitive_data_types=[],
+        should_store=True,
+        reasoning="User wants to save a birthday.",
+    )
+
+
+def test_memory_extraction_deterministically_extracts_birthday() -> None:
+    service = MemoryExtractionService(llm_provider=FakeLLMProvider(content=""))
+
+    result = service.extract(
+        user_message=(
+            "Remember Anika's birthday is July 12, 2002. "
+            "She is my friend. Remind me 7 days before at 9 AM "
+            "Asia/Kolkata."
+        ),
+        discovery_result=make_birthday_discovery_result(),
+        current_datetime=datetime(2026, 7, 3, 10, 0, 0),
+    )
+
+    assert result.memory_type == "birthday"
+    assert result.intent == "create_birthday"
+    assert result.metadata["birthday_creation_ready"] is True
+    assert result.metadata["name"] == "Anika"
+    assert result.metadata["birth_month"] == 7
+    assert result.metadata["birth_day"] == 12
+    assert result.metadata["birth_year"] == 2002
+    assert result.metadata["relationship"] == "friend"
+    assert result.metadata["timezone"] == "Asia/Kolkata"
+    assert result.metadata["reminder_days_before"] == [7]
+    assert result.metadata["reminder_time"] == "09:00:00"
+    assert "birthday" in result.keywords
+
+
 def test_memory_extraction_deterministically_extracts_natural_daily_habit() -> None:
     service = MemoryExtractionService(llm_provider=FakeLLMProvider(content=""))
 

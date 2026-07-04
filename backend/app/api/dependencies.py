@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
 from backend.app.db.session import get_db
+from backend.app.services.birthday import BirthdayService
 from backend.app.services.chat import ChatService
 from backend.app.services.context_builder import ContextBuilder
 from backend.app.services.conversation import ConversationService
@@ -102,5 +103,6 @@ def get_chat_service(
         reminder_service=ReminderService(db=db),
         notification_service=NotificationService(db=db),
         habit_chat_action_service=habit_chat_action_service,
+        birthday_service=BirthdayService(db=db),
         memory_indexing_service=memory_indexing_service,
     )

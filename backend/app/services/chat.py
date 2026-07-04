@@ -4,6 +4,11 @@ from typing import Any
 from backend.app.schemas.chat import ChatRequest, ChatResponse
 from backend.app.schemas.discovery import DiscoveryResult
 from backend.app.schemas.memory_extraction import MemoryExtractionResult
+from backend.app.services.birthday import (
+    BirthdayService,
+    DuplicateBirthdayError,
+    InvalidBirthdayDataError,
+)
 from backend.app.services.context_builder import ContextBuilder
 from backend.app.services.conversation import ConversationService
 from backend.app.services.discovery import DiscoveryService
@@ -50,6 +55,7 @@ class ChatService:
         habit_chat_action_service: (
             HabitChatActionService | None
         ) = None,
+        birthday_service: BirthdayService | None = None,
         memory_indexing_service: MemoryIndexingService | None = None,
     ) -> None:
         self.conversation_service = conversation_service
@@ -64,6 +70,7 @@ class ChatService:
         self.reminder_service = reminder_service
         self.notification_service = notification_service
         self.habit_chat_action_service = habit_chat_action_service
+        self.birthday_service = birthday_service
         self.memory_indexing_service = memory_indexing_service
 
     def handle_message(
@@ -137,6 +144,16 @@ class ChatService:
             )
         )
 
+        created_birthday_id, birthday_action_message = (
+            self._create_birthday_if_needed(
+                discovery=discovery,
+                extraction=extraction,
+                source_message_id=user_message.id,
+                source_memory_id=saved_memory_id,
+                user_id=request.user_id,
+            )
+        )
+
         retrieval_results = []
         retrieved_context = (
             self.context_builder.build_memory_context([])
@@ -163,6 +180,12 @@ class ChatService:
             assistant_response = (
                 "Your habit has been created successfully."
             )
+        elif created_birthday_id is not None:
+            assistant_response = (
+                "Birthday saved successfully."
+            )
+        elif birthday_action_message is not None:
+            assistant_response = birthday_action_message
         else:
             assistant_response = (
                 self.response_generation_service.generate_response(
@@ -187,6 +210,7 @@ class ChatService:
                 "created_reminder_id": created_reminder_id,
                 "created_notification_id": created_notification_id,
                 "created_habit_id": created_habit_id,
+                "created_birthday_id": created_birthday_id,
             },
         )
 
@@ -202,6 +226,7 @@ class ChatService:
             created_reminder_id=created_reminder_id,
             created_notification_id=created_notification_id,
             created_habit_id=created_habit_id,
+            created_birthday_id=created_birthday_id,
             retrieval_results=retrieval_results,
             retrieved_context=retrieved_context,
         )
@@ -371,6 +396,96 @@ class ChatService:
             result.created_habit_id,
             result.clarification_question,
         )
+
+    def _create_birthday_if_needed(
+        self,
+        discovery: DiscoveryResult,
+        extraction: MemoryExtractionResult | None,
+        source_message_id: int,
+        source_memory_id: int | None,
+        user_id: int,
+    ) -> tuple[int | None, str | None]:
+        if discovery.primary_intent != "create_birthday":
+            return None, None
+
+        if self.birthday_service is None or extraction is None:
+            return None, None
+
+        metadata = dict(extraction.metadata or {})
+        name = self._metadata_value(
+            extraction=extraction,
+            key="name",
+            default="",
+        )
+        birth_month = self._metadata_int(
+            metadata=metadata,
+            key="birth_month",
+        )
+        birth_day = self._metadata_int(
+            metadata=metadata,
+            key="birth_day",
+        )
+
+        if not name or birth_month is None or birth_day is None:
+            return (
+                None,
+                "Please include the person's name and birthday date.",
+            )
+
+        try:
+            birthday = self.birthday_service.create_birthday(
+                name=name,
+                birth_month=birth_month,
+                birth_day=birth_day,
+                birth_year=self._metadata_int(
+                    metadata=metadata,
+                    key="birth_year",
+                ),
+                relationship=self._optional_metadata_string(
+                    metadata=metadata,
+                    key="relationship",
+                ),
+                email=self._optional_metadata_string(
+                    metadata=metadata,
+                    key="email",
+                ),
+                phone=self._optional_metadata_string(
+                    metadata=metadata,
+                    key="phone",
+                ),
+                notes=extraction.summary,
+                timezone=self._optional_metadata_string(
+                    metadata=metadata,
+                    key="timezone",
+                )
+                or "UTC",
+                reminder_days_before=self._metadata_int_list(
+                    metadata=metadata,
+                    key="reminder_days_before",
+                ),
+                reminder_time=self._metadata_time(
+                    metadata=metadata,
+                    key="reminder_time",
+                ),
+                leap_day_policy=self._optional_metadata_string(
+                    metadata=metadata,
+                    key="leap_day_policy",
+                )
+                or "february_28",
+                source_message_id=source_message_id,
+                source_memory_id=source_memory_id,
+                birthday_metadata=metadata,
+                user_id=user_id,
+            )
+        except DuplicateBirthdayError:
+            return None, "That birthday is already saved."
+        except InvalidBirthdayDataError:
+            return (
+                None,
+                "I could not save that birthday. Please include a valid name and date.",
+            )
+
+        return birthday.id, None
 
     def _create_reminder_and_notification_if_needed(
         self,
@@ -684,3 +799,83 @@ class ChatService:
         cleaned_value = str(value).strip()
 
         return cleaned_value or default
+
+    def _optional_metadata_string(
+        self,
+        *,
+        metadata: dict[str, Any],
+        key: str,
+    ) -> str | None:
+        value = metadata.get(key)
+
+        if value is None:
+            return None
+
+        cleaned_value = str(value).strip()
+        return cleaned_value or None
+
+    def _metadata_int(
+        self,
+        *,
+        metadata: dict[str, Any],
+        key: str,
+    ) -> int | None:
+        value = metadata.get(key)
+
+        if value is None:
+            return None
+
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
+    def _metadata_int_list(
+        self,
+        *,
+        metadata: dict[str, Any],
+        key: str,
+    ) -> list[int] | None:
+        value = metadata.get(key)
+
+        if not isinstance(value, list):
+            return None
+
+        normalized_values: list[int] = []
+
+        for item in value:
+            try:
+                normalized_values.append(int(item))
+            except (TypeError, ValueError):
+                continue
+
+        return normalized_values or None
+
+    def _metadata_time(
+        self,
+        *,
+        metadata: dict[str, Any],
+        key: str,
+    ):
+        from datetime import time
+
+        value = metadata.get(key)
+
+        if isinstance(value, time):
+            return value
+
+        if not isinstance(value, str):
+            return time(9, 0)
+
+        parts = value.split(":")
+
+        if len(parts) < 2:
+            return time(9, 0)
+
+        try:
+            return time(
+                hour=int(parts[0]),
+                minute=int(parts[1]),
+            )
+        except ValueError:
+            return time(9, 0)

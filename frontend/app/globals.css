@@ -94,6 +94,19 @@ body {
   isolation: isolate;
 }
 
+.memora-app-shell,
+.memora-app-shell * {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.memora-app-shell::-webkit-scrollbar,
+.memora-app-shell *::-webkit-scrollbar {
+  display: none;
+  height: 0;
+  width: 0;
+}
+
 .memora-app-shell::before {
   content: "";
   position: fixed;

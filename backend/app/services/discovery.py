@@ -59,6 +59,7 @@ class DiscoveryService:
             self._match_greeting,
             self._match_daily_briefing,
             self._match_create_habit,
+            self._match_create_birthday,
             self._match_create_reminder,
             self._match_create_task,
             self._match_create_watchlist_item,
@@ -321,6 +322,27 @@ class DiscoveryService:
                 should_store=True,
                 keywords=["reminder"],
                 reasoning="User wants to remember something at a time or date.",
+            )
+
+        return None
+
+    def _match_create_birthday(
+        self,
+        normalized: str,
+    ) -> DeterministicIntentMatch | None:
+        if re.search(
+            r"\b(birthday|birth day|bday)\b",
+            normalized,
+        ):
+            return DeterministicIntentMatch(
+                primary_intent="create_birthday",
+                memory_type="birthday",
+                action_type="create_birthday",
+                importance_score=9,
+                requires_action=True,
+                should_store=True,
+                keywords=["birthday"],
+                reasoning="User wants to save a birthday.",
             )
 
         return None

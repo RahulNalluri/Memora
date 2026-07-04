@@ -58,6 +58,52 @@ WORD_NUMBER_TO_INT = {
 
 TIMEZONE_PATTERN = re.compile(r"\b[A-Z][A-Za-z_]+/[A-Z][A-Za-z_]+\b")
 
+MONTH_NAME_TO_INT = {
+    "january": 1,
+    "jan": 1,
+    "february": 2,
+    "feb": 2,
+    "march": 3,
+    "mar": 3,
+    "april": 4,
+    "apr": 4,
+    "may": 5,
+    "june": 6,
+    "jun": 6,
+    "july": 7,
+    "jul": 7,
+    "august": 8,
+    "aug": 8,
+    "september": 9,
+    "sep": 9,
+    "sept": 9,
+    "october": 10,
+    "oct": 10,
+    "november": 11,
+    "nov": 11,
+    "december": 12,
+    "dec": 12,
+}
+
+RELATIONSHIP_WORDS = {
+    "brother",
+    "cousin",
+    "dad",
+    "daughter",
+    "father",
+    "friend",
+    "grandfather",
+    "grandmother",
+    "mom",
+    "mother",
+    "sister",
+    "son",
+    "uncle",
+    "aunt",
+    "wife",
+    "husband",
+}
+
 
 class MemoryExtractionServiceError(Exception):
     pass
@@ -130,6 +176,32 @@ class MemoryExtractionService:
         discovery_result: DiscoveryResult,
     ) -> MemoryExtractionResult | None:
         if (
+            discovery_result.primary_intent == "create_birthday"
+            and discovery_result.memory_type == "birthday"
+        ):
+            birthday_metadata = self._extract_birthday_metadata(
+                user_message
+            )
+
+            if birthday_metadata is None:
+                return None
+
+            return MemoryExtractionResult(
+                raw_input=user_message,
+                summary=self._birthday_summary(birthday_metadata),
+                intent="create_birthday",
+                memory_type="birthday",
+                importance_score=max(
+                    discovery_result.importance_score,
+                    9,
+                ),
+                confidence_score=0.95,
+                entities=self._birthday_entities(birthday_metadata),
+                keywords=self._birthday_keywords(birthday_metadata),
+                metadata=birthday_metadata,
+            )
+
+        if (
             discovery_result.primary_intent != "create_habit"
             or discovery_result.memory_type != "habit"
         ):
@@ -151,6 +223,274 @@ class MemoryExtractionService:
             keywords=self._habit_keywords(metadata),
             metadata=metadata,
         )
+
+    def _extract_birthday_metadata(
+        self,
+        user_message: str,
+    ) -> dict[str, Any] | None:
+        birthday_date = self._extract_birthday_date(user_message)
+
+        if birthday_date is None:
+            return None
+
+        name = self._extract_birthday_name(
+            user_message=user_message,
+            date_text=birthday_date["date_text"],
+        )
+
+        if name is None:
+            return None
+
+        relationship = self._extract_relationship(user_message)
+        email = self._extract_email(user_message)
+        phone = self._extract_phone(user_message)
+        reminder_times = self._extract_reminder_times(user_message)
+        timezone = self._extract_timezone(user_message)
+        reminder_days_before = self._extract_birthday_reminder_days(
+            user_message
+        )
+
+        metadata: dict[str, Any] = {
+            "birthday_creation_ready": True,
+            "name": name,
+            "birth_month": birthday_date["birth_month"],
+            "birth_day": birthday_date["birth_day"],
+            "birth_year": birthday_date.get("birth_year"),
+            "relationship": relationship,
+            "email": email,
+            "phone": phone,
+            "timezone": timezone,
+            "reminder_days_before": reminder_days_before,
+            "reminder_time": reminder_times[0] if reminder_times else None,
+            "leap_day_policy": self._extract_leap_day_policy(user_message),
+        }
+
+        return {
+            key: value
+            for key, value in metadata.items()
+            if value is not None
+        }
+
+    def _extract_birthday_date(
+        self,
+        user_message: str,
+    ) -> dict[str, Any] | None:
+        month_names = "|".join(MONTH_NAME_TO_INT)
+
+        month_first = re.search(
+            rf"\b({month_names})\s+(\d{{1,2}})(?:st|nd|rd|th)?(?:,?\s+(\d{{4}}))?\b",
+            user_message,
+            flags=re.IGNORECASE,
+        )
+
+        if month_first:
+            return self._birthday_date_payload(
+                month=MONTH_NAME_TO_INT[month_first.group(1).lower()],
+                day=int(month_first.group(2)),
+                year=(
+                    int(month_first.group(3))
+                    if month_first.group(3)
+                    else None
+                ),
+                date_text=month_first.group(0),
+            )
+
+        day_first = re.search(
+            rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+({month_names})(?:,?\s+(\d{{4}}))?\b",
+            user_message,
+            flags=re.IGNORECASE,
+        )
+
+        if day_first:
+            return self._birthday_date_payload(
+                month=MONTH_NAME_TO_INT[day_first.group(2).lower()],
+                day=int(day_first.group(1)),
+                year=(
+                    int(day_first.group(3))
+                    if day_first.group(3)
+                    else None
+                ),
+                date_text=day_first.group(0),
+            )
+
+        numeric = re.search(
+            r"\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{4}))?\b",
+            user_message,
+        )
+
+        if numeric:
+            return self._birthday_date_payload(
+                month=int(numeric.group(1)),
+                day=int(numeric.group(2)),
+                year=(
+                    int(numeric.group(3))
+                    if numeric.group(3)
+                    else None
+                ),
+                date_text=numeric.group(0),
+            )
+
+        return None
+
+    def _birthday_date_payload(
+        self,
+        *,
+        month: int,
+        day: int,
+        year: int | None,
+        date_text: str,
+    ) -> dict[str, Any] | None:
+        if not 1 <= month <= 12 or not 1 <= day <= 31:
+            return None
+
+        return {
+            "birth_month": month,
+            "birth_day": day,
+            "birth_year": year,
+            "date_text": date_text,
+        }
+
+    def _extract_birthday_name(
+        self,
+        *,
+        user_message: str,
+        date_text: str,
+    ) -> str | None:
+        escaped_date = re.escape(date_text)
+        patterns = (
+            rf"\bremember\s+(.+?)'s\s+(?:birthday|birth day|bday)\s+(?:is|on)\s+{escaped_date}",
+            rf"\b(.+?)'s\s+(?:birthday|birth day|bday)\s+(?:is|on)\s+{escaped_date}",
+            rf"\b(?:birthday|birth day|bday)\s+(?:of|for)\s+(.+?)\s+(?:is|on)\s+{escaped_date}",
+            rf"\b(.+?)\s+(?:birthday|birth day|bday)\s+(?:is|on)\s+{escaped_date}",
+            rf"\b(?:save|add|create|remember)\s+(.+?)\s+(?:birthday|birth day|bday).*?{escaped_date}",
+        )
+
+        for pattern in patterns:
+            match = re.search(
+                pattern,
+                user_message,
+                flags=re.IGNORECASE,
+            )
+
+            if not match:
+                continue
+
+            name = self._clean_birthday_name(match.group(1))
+
+            if name:
+                return name
+
+        before_birthday = re.split(
+            r"\b(?:birthday|birth day|bday)\b",
+            user_message,
+            maxsplit=1,
+            flags=re.IGNORECASE,
+        )[0]
+        return self._clean_birthday_name(before_birthday)
+
+    def _clean_birthday_name(
+        self,
+        value: str,
+    ) -> str | None:
+        name = " ".join(value.strip().split())
+        name = re.sub(
+            r"^(remember|save|add|create|my|the|a|an)\s+",
+            "",
+            name,
+            flags=re.IGNORECASE,
+        ).strip()
+        name = name.strip(" .,'\"")
+
+        if not name:
+            return None
+
+        if name.lower() in {"birthday", "birth day", "bday"}:
+            return None
+
+        return name[:120]
+
+    def _extract_relationship(
+        self,
+        user_message: str,
+    ) -> str | None:
+        normalized = self._normalize(user_message)
+
+        for relationship in RELATIONSHIP_WORDS:
+            if re.search(rf"\b{relationship}\b", normalized):
+                return relationship
+
+        relationship_match = re.search(
+            r"\brelationship\s*(?:is|:)\s*([A-Za-z ]{2,40})\b",
+            user_message,
+            flags=re.IGNORECASE,
+        )
+
+        if relationship_match:
+            return " ".join(relationship_match.group(1).split())
+
+        return None
+
+    def _extract_email(
+        self,
+        user_message: str,
+    ) -> str | None:
+        match = re.search(
+            r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b",
+            user_message,
+        )
+
+        if not match:
+            return None
+
+        return match.group(0).lower()
+
+    def _extract_phone(
+        self,
+        user_message: str,
+    ) -> str | None:
+        match = re.search(
+            r"(?<!\w)(?:\+?\d[\d(). -]{6,}\d)(?!\w)",
+            user_message,
+        )
+
+        if not match:
+            return None
+
+        return match.group(0).strip()
+
+    def _extract_birthday_reminder_days(
+        self,
+        user_message: str,
+    ) -> list[int] | None:
+        days = [
+            int(match.group(1))
+            for match in re.finditer(
+                r"\b(\d{1,3})\s+days?\s+before\b",
+                user_message,
+                flags=re.IGNORECASE,
+            )
+        ]
+
+        if re.search(r"\bon the day\b|\bsame day\b", user_message, re.IGNORECASE):
+            days.append(0)
+
+        valid_days = sorted(
+            {day for day in days if 0 <= day <= 365},
+            reverse=True,
+        )
+
+        return valid_days or None
+
+    def _extract_leap_day_policy(
+        self,
+        user_message: str,
+    ) -> str:
+        normalized = self._normalize(user_message)
+
+        if "march 1" in normalized or "march first" in normalized:
+            return "march_1"
+
+        return "february_28"
 
     def _extract_habit_metadata(
         self,
@@ -598,6 +938,88 @@ class MemoryExtractionService:
             keywords.append("reminder")
 
         return list(dict.fromkeys(keywords))
+
+    def _birthday_entities(
+        self,
+        metadata: dict[str, Any],
+    ) -> list[dict[str, str | None]]:
+        entities: list[dict[str, str | None]] = []
+
+        if metadata.get("name"):
+            entities.append(
+                {
+                    "text": str(metadata["name"]),
+                    "type": "person",
+                    "normalized_value": str(metadata["name"]).lower(),
+                }
+            )
+
+        if metadata.get("birth_month") and metadata.get("birth_day"):
+            birthday_date = (
+                f"{metadata['birth_month']:02d}-"
+                f"{metadata['birth_day']:02d}"
+            )
+            entities.append(
+                {
+                    "text": birthday_date,
+                    "type": "birthday_date",
+                    "normalized_value": birthday_date,
+                }
+            )
+
+        if metadata.get("relationship"):
+            entities.append(
+                {
+                    "text": str(metadata["relationship"]),
+                    "type": "relationship",
+                    "normalized_value": str(
+                        metadata["relationship"]
+                    ).lower(),
+                }
+            )
+
+        return entities
+
+    def _birthday_keywords(
+        self,
+        metadata: dict[str, Any],
+    ) -> list[str]:
+        keywords = ["birthday"]
+
+        if metadata.get("name"):
+            keywords.append(str(metadata["name"]).lower())
+
+        if metadata.get("relationship"):
+            keywords.append(str(metadata["relationship"]).lower())
+
+        if metadata.get("reminder_days_before"):
+            keywords.append("reminder")
+
+        return list(dict.fromkeys(keywords))
+
+    def _birthday_summary(
+        self,
+        metadata: dict[str, Any],
+    ) -> str:
+        name = str(metadata.get("name") or "person")
+        month = int(metadata.get("birth_month") or 1)
+        day = int(metadata.get("birth_day") or 1)
+        year = metadata.get("birth_year")
+        relationship = metadata.get("relationship")
+
+        birthday_text = f"{month:02d}-{day:02d}"
+
+        if year:
+            birthday_text = f"{birthday_text}-{year}"
+
+        parts = [
+            f"{name}'s birthday is {birthday_text}"
+        ]
+
+        if relationship:
+            parts.append(f"and relationship is {relationship}")
+
+        return " ".join(parts) + "."
 
     def _habit_summary(
         self,

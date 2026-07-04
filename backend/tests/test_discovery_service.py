@@ -98,6 +98,21 @@ def test_discovery_detects_daily_briefing_without_llm() -> None:
     assert "tasks" in result.retrieval_targets
 
 
+def test_discovery_detects_create_birthday_without_llm() -> None:
+    service = DiscoveryService(llm_provider=FailingLLMProvider())
+
+    result = service.discover(
+        user_message="Remember Anika's birthday is July 12.",
+        current_datetime=datetime(2026, 7, 3, tzinfo=UTC),
+    )
+
+    assert result.primary_intent == "create_birthday"
+    assert result.memory_type == "birthday"
+    assert result.action_type == "create_birthday"
+    assert result.requires_action is True
+    assert result.should_store is True
+
+
 def test_discovery_service_uses_llm_for_unclear_message() -> None:
     fake_provider = FakeLLMProvider(
         content="""
