@@ -113,6 +113,36 @@ def test_discovery_detects_create_birthday_without_llm() -> None:
     assert result.should_store is True
 
 
+def test_discovery_detects_document_upload_without_llm() -> None:
+    service = DiscoveryService(llm_provider=FailingLLMProvider())
+
+    result = service.discover(
+        user_message="Save this Aadhaar document and send it whenever I ask.",
+        current_datetime=datetime(2026, 7, 5, tzinfo=UTC),
+    )
+
+    assert result.primary_intent == "document_upload"
+    assert result.memory_type == "document"
+    assert result.action_type == "save_document"
+    assert result.requires_action is True
+    assert result.should_store is True
+
+
+def test_discovery_detects_document_question_without_llm() -> None:
+    service = DiscoveryService(llm_provider=FailingLLMProvider())
+
+    result = service.discover(
+        user_message="Send me Rahul Aadhaar pdf.",
+        current_datetime=datetime(2026, 7, 5, tzinfo=UTC),
+    )
+
+    assert result.primary_intent == "document_question"
+    assert result.action_type == "search_documents"
+    assert result.requires_retrieval is True
+    assert "documents" in result.retrieval_targets
+    assert result.should_store is False
+
+
 def test_discovery_service_uses_llm_for_unclear_message() -> None:
     fake_provider = FakeLLMProvider(
         content="""

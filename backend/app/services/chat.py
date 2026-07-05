@@ -12,6 +12,20 @@ from backend.app.services.birthday import (
 from backend.app.services.context_builder import ContextBuilder
 from backend.app.services.conversation import ConversationService
 from backend.app.services.discovery import DiscoveryService
+from backend.app.services.document import (
+    DocumentService,
+    DocumentServiceError,
+    DuplicateDocumentError,
+    InvalidDocumentDataError,
+)
+from backend.app.services.document_indexing import (
+    DocumentIndexingService,
+    DocumentIndexingServiceError,
+)
+from backend.app.services.document_retrieval import (
+    DocumentRetrievalResult,
+    DocumentRetrievalService,
+)
 from backend.app.services.habit_chat_action import (
     HabitChatActionService,
 )
@@ -56,6 +70,9 @@ class ChatService:
             HabitChatActionService | None
         ) = None,
         birthday_service: BirthdayService | None = None,
+        document_service: DocumentService | None = None,
+        document_indexing_service: DocumentIndexingService | None = None,
+        document_retrieval_service: DocumentRetrievalService | None = None,
         memory_indexing_service: MemoryIndexingService | None = None,
     ) -> None:
         self.conversation_service = conversation_service
@@ -71,6 +88,9 @@ class ChatService:
         self.notification_service = notification_service
         self.habit_chat_action_service = habit_chat_action_service
         self.birthday_service = birthday_service
+        self.document_service = document_service
+        self.document_indexing_service = document_indexing_service
+        self.document_retrieval_service = document_retrieval_service
         self.memory_indexing_service = memory_indexing_service
 
     def handle_message(
@@ -154,12 +174,31 @@ class ChatService:
             )
         )
 
+        created_document_id, document_action_message = (
+            self._create_document_if_needed(
+                request=request,
+                discovery=discovery,
+                extraction=extraction,
+                source_message_id=user_message.id,
+                source_memory_id=saved_memory_id,
+                user_id=request.user_id,
+            )
+        )
+        returned_document = self._retrieve_document_if_needed(
+            discovery=discovery,
+            user_message=request.message,
+            user_id=request.user_id,
+        )
+
         retrieval_results = []
         retrieved_context = (
             self.context_builder.build_memory_context([])
         )
 
-        if discovery.requires_retrieval:
+        if (
+            discovery.requires_retrieval
+            and discovery.primary_intent != "document_question"
+        ):
             retrieval_results = (
                 self.retrieval_service.search_hybrid(
                     self._build_retrieval_query(
@@ -186,6 +225,20 @@ class ChatService:
             )
         elif birthday_action_message is not None:
             assistant_response = birthday_action_message
+        elif created_document_id is not None:
+            assistant_response = (
+                "Document saved successfully. You can ask me for it whenever you need it."
+            )
+        elif document_action_message is not None:
+            assistant_response = document_action_message
+        elif returned_document is not None:
+            assistant_response = (
+                f"Here is your document: {returned_document.document.title}."
+            )
+        elif discovery.primary_intent == "document_question":
+            assistant_response = (
+                "I could not find a matching document yet."
+            )
         else:
             assistant_response = (
                 self.response_generation_service.generate_response(
@@ -195,23 +248,33 @@ class ChatService:
                 )
             )
 
+        assistant_message_metadata = {
+            "primary_intent": discovery.primary_intent,
+            "saved_memory_id": saved_memory_id,
+            "created_task_id": created_task_id,
+            "created_watchlist_item_id": created_watchlist_item_id,
+            "created_reminder_id": created_reminder_id,
+            "created_notification_id": created_notification_id,
+            "created_habit_id": created_habit_id,
+            "created_birthday_id": created_birthday_id,
+        }
+
+        if created_document_id is not None:
+            assistant_message_metadata["created_document_id"] = (
+                created_document_id
+            )
+
+        if returned_document is not None:
+            assistant_message_metadata["returned_document_id"] = (
+                returned_document.document.id
+            )
+
         assistant_message = self.conversation_service.save_message(
             conversation_id=conversation.id,
             role="assistant",
             content=assistant_response,
             user_id=request.user_id,
-            message_metadata={
-                "primary_intent": discovery.primary_intent,
-                "saved_memory_id": saved_memory_id,
-                "created_task_id": created_task_id,
-                "created_watchlist_item_id": (
-                    created_watchlist_item_id
-                ),
-                "created_reminder_id": created_reminder_id,
-                "created_notification_id": created_notification_id,
-                "created_habit_id": created_habit_id,
-                "created_birthday_id": created_birthday_id,
-            },
+            message_metadata=assistant_message_metadata,
         )
 
         return ChatResponse(
@@ -227,6 +290,37 @@ class ChatService:
             created_notification_id=created_notification_id,
             created_habit_id=created_habit_id,
             created_birthday_id=created_birthday_id,
+            created_document_id=created_document_id,
+            returned_document_id=(
+                returned_document.document.id
+                if returned_document is not None
+                else None
+            ),
+            returned_document_title=(
+                returned_document.document.title
+                if returned_document is not None
+                else None
+            ),
+            returned_document_file_name=(
+                returned_document.document.file_name
+                if returned_document is not None
+                else None
+            ),
+            returned_document_file_path=(
+                returned_document.document.file_path
+                if returned_document is not None
+                else None
+            ),
+            returned_document_mime_type=(
+                returned_document.document.mime_type
+                if returned_document is not None
+                else None
+            ),
+            returned_document_sources=(
+                returned_document.sources
+                if returned_document is not None
+                else []
+            ),
             retrieval_results=retrieval_results,
             retrieved_context=retrieved_context,
         )
@@ -486,6 +580,148 @@ class ChatService:
             )
 
         return birthday.id, None
+
+    def _create_document_if_needed(
+        self,
+        request: ChatRequest,
+        discovery: DiscoveryResult,
+        extraction: MemoryExtractionResult | None,
+        source_message_id: int,
+        source_memory_id: int | None,
+        user_id: int,
+    ) -> tuple[int | None, str | None]:
+        if discovery.primary_intent != "document_upload":
+            return None, None
+
+        if request.document_attachment is None:
+            return (
+                None,
+                "Please attach the document you want me to save.",
+            )
+
+        if self.document_service is None:
+            return (
+                None,
+                "Document saving is not available right now.",
+            )
+
+        attachment = request.document_attachment
+        metadata = dict(extraction.metadata or {}) if extraction else {}
+        attachment_metadata = dict(
+            attachment.document_metadata or {}
+        )
+        document_metadata = {
+            **metadata,
+            **attachment_metadata,
+            "source": "chat_document_upload",
+            "source_message": request.message,
+        }
+
+        title = (
+            attachment.title
+            or self._metadata_string(metadata, "title")
+            or self._document_title_from_file_name(
+                attachment.file_name
+            )
+        )
+        document_type = (
+            attachment.document_type
+            or self._metadata_string(metadata, "document_type")
+            or "other"
+        )
+        sensitivity = (
+            attachment.sensitivity
+            or self._metadata_string(metadata, "sensitivity")
+            or "medium"
+        )
+        owner_name = attachment.owner_name or self._metadata_string(
+            metadata,
+            "owner_name",
+        )
+        keywords = self._merge_keywords(
+            attachment.keywords,
+            extraction.keywords if extraction else [],
+        )
+
+        try:
+            document = self.document_service.create_document(
+                title=title,
+                document_type=document_type,
+                owner_name=owner_name,
+                file_name=attachment.file_name,
+                file_extension=self._file_extension(
+                    attachment.file_name
+                ),
+                file_path=attachment.file_path,
+                mime_type=attachment.mime_type,
+                file_size=attachment.file_size,
+                checksum=attachment.checksum,
+                storage_provider=attachment.storage_provider,
+                sensitivity=sensitivity,
+                processing_status="pending",
+                summary=(
+                    attachment.summary
+                    or (extraction.summary if extraction else None)
+                ),
+                extracted_text=attachment.extracted_text,
+                keywords=keywords,
+                source_message_id=source_message_id,
+                source_memory_id=source_memory_id,
+                document_metadata=document_metadata,
+                user_id=user_id,
+            )
+        except DuplicateDocumentError:
+            return None, "That document is already saved."
+        except (InvalidDocumentDataError, DocumentServiceError):
+            return (
+                None,
+                "I could not save that document. Please check the file details and try again.",
+            )
+
+        if self.document_indexing_service is not None:
+            try:
+                self.document_indexing_service.index_document(
+                    document_id=document.id,
+                    user_id=user_id,
+                )
+            except DocumentIndexingServiceError:
+                pass
+
+        return document.id, None
+
+    def _retrieve_document_if_needed(
+        self,
+        *,
+        discovery: DiscoveryResult,
+        user_message: str,
+        user_id: int,
+    ) -> DocumentRetrievalResult | None:
+        if discovery.primary_intent != "document_question":
+            return None
+
+        if self.document_retrieval_service is not None:
+            return self.document_retrieval_service.find_best_match(
+                query=user_message,
+                user_id=user_id,
+            )
+
+        if self.document_service is None:
+            return None
+
+        document = self.document_service.find_best_match(
+            query=user_message,
+            user_id=user_id,
+        )
+
+        if document is None:
+            return None
+
+        return DocumentRetrievalResult(
+            document=document,
+            score=1.0,
+            sources=["metadata"],
+            matched_terms=[user_message],
+        )
 
     def _create_reminder_and_notification_if_needed(
         self,
@@ -799,6 +1035,61 @@ class ChatService:
         cleaned_value = str(value).strip()
 
         return cleaned_value or default
+
+    def _metadata_string(
+        self,
+        metadata: dict[str, Any],
+        key: str,
+    ) -> str | None:
+        value = metadata.get(key)
+
+        if value is None:
+            return None
+
+        cleaned_value = str(value).strip()
+        return cleaned_value or None
+
+    def _document_title_from_file_name(
+        self,
+        file_name: str,
+    ) -> str:
+        title = file_name.rsplit("/", maxsplit=1)[-1]
+        title = title.rsplit("\\", maxsplit=1)[-1]
+        title = title.rsplit(".", maxsplit=1)[0]
+        title = title.replace("-", " ").replace("_", " ")
+        title = " ".join(title.split()).strip()
+
+        return title.title() if title else "Document"
+
+    def _file_extension(
+        self,
+        file_name: str,
+    ) -> str | None:
+        if "." not in file_name:
+            return None
+
+        extension = file_name.rsplit(".", maxsplit=1)[-1]
+        extension = extension.strip().lower()
+
+        return extension or None
+
+    def _merge_keywords(
+        self,
+        *keyword_groups: list[str],
+    ) -> list[str]:
+        keywords: list[str] = []
+
+        for group in keyword_groups:
+            for value in group:
+                keyword = " ".join(str(value).lower().split())
+
+                if keyword and keyword not in keywords:
+                    keywords.append(keyword)
+
+                if len(keywords) >= 50:
+                    return keywords
+
+        return keywords
 
     def _optional_metadata_string(
         self,

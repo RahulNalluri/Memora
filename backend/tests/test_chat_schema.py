@@ -43,6 +43,28 @@ def test_chat_request_rejects_empty_message() -> None:
         ChatRequest(message="   ")
 
 
+def test_chat_request_accepts_document_attachment() -> None:
+    request = ChatRequest(
+        message="Save this document and send it whenever I ask.",
+        document_attachment={
+            "file_name": "rahul-aadhaar.pdf",
+            "file_path": "storage/documents/rahul-aadhaar.pdf",
+            "mime_type": "application/pdf",
+            "file_size": 87100,
+            "checksum": "ABC123",
+            "title": "Rahul Aadhaar Card",
+            "document_type": "identity",
+            "sensitivity": "restricted",
+            "keywords": ["aadhaar", "identity", "aadhaar"],
+        },
+    )
+
+    assert request.document_attachment is not None
+    assert request.document_attachment.checksum == "abc123"
+    assert request.document_attachment.mime_type == "application/pdf"
+    assert request.document_attachment.keywords == ["aadhaar", "identity"]
+
+
 def test_chat_response_strips_assistant_response() -> None:
     response = ChatResponse(
         assistant_response="  You wanted to watch Fight Club this weekend.  ",
@@ -112,6 +134,7 @@ def test_chat_response_supports_action_ids() -> None:
         created_notification_id=50,
         created_reminder_id=40,
         created_birthday_id=60,
+        created_document_id=70,
     )
 
     assert response.saved_memory_id == 20
@@ -119,6 +142,7 @@ def test_chat_response_supports_action_ids() -> None:
     assert response.created_reminder_id == 40
     assert response.created_notification_id == 50
     assert response.created_birthday_id == 60
+    assert response.created_document_id == 70
     assert response.created_task_id is None
     
 def test_chat_response_supports_created_habit_id() -> None:

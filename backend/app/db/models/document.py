@@ -305,3 +305,97 @@ class Document(Base):
         "Document",
         back_populates="parent_document",
     )
+    chunks = relationship(
+        "DocumentChunk",
+        back_populates="document",
+        cascade="all, delete-orphan",
+        order_by="DocumentChunk.chunk_index",
+    )
+
+
+class DocumentChunk(Base):
+    __tablename__ = "document_chunks"
+    __table_args__ = (
+        CheckConstraint(
+            "length(trim(chunk_text)) > 0",
+            name="ck_document_chunks_text_not_empty",
+        ),
+        CheckConstraint(
+            "chunk_index >= 0",
+            name="ck_document_chunks_index",
+        ),
+        CheckConstraint(
+            "chunk_size > 0",
+            name="ck_document_chunks_size",
+        ),
+        UniqueConstraint(
+            "document_id",
+            "chunk_index",
+            name="uq_document_chunks_document_index",
+        ),
+        UniqueConstraint(
+            "vector_chunk_id",
+            name="uq_document_chunks_vector_chunk_id",
+        ),
+        Index(
+            "ix_document_chunks_user_document",
+            "user_id",
+            "document_id",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(
+        Integer,
+        primary_key=True,
+        index=True,
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    document_id: Mapped[int] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    chunk_index: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+    )
+    chunk_text: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+    )
+    chunk_size: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+    )
+    vector_chunk_id: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+        index=True,
+    )
+    chunk_metadata: Mapped[dict | None] = mapped_column(
+        JSON,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=utc_now,
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=utc_now,
+        onupdate=utc_now,
+        nullable=False,
+    )
+
+    user = relationship(
+        "User",
+        back_populates="document_chunks",
+    )
+    document = relationship(
+        "Document",
+        back_populates="chunks",
+    )

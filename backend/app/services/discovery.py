@@ -60,6 +60,8 @@ class DiscoveryService:
             self._match_daily_briefing,
             self._match_create_habit,
             self._match_create_birthday,
+            self._match_document_upload,
+            self._match_document_question,
             self._match_create_reminder,
             self._match_create_task,
             self._match_create_watchlist_item,
@@ -286,6 +288,56 @@ class DiscoveryService:
                 should_store=True,
                 keywords=["habit"],
                 reasoning="User wants to create or track a habit.",
+            )
+
+        return None
+
+    def _match_document_upload(
+        self,
+        normalized: str,
+    ) -> DeterministicIntentMatch | None:
+        if (
+            re.search(r"\b(save|store|remember|upload|add)\b", normalized)
+            and re.search(
+                r"\b(document|file|pdf|docx|certificate|aadhaar|aadhar|passport|pan card|resume|bill|report)\b",
+                normalized,
+            )
+        ):
+            return DeterministicIntentMatch(
+                primary_intent="document_upload",
+                memory_type="document",
+                action_type="save_document",
+                importance_score=8,
+                requires_action=True,
+                should_store=True,
+                keywords=["document"],
+                reasoning="User wants Memora to save a document.",
+            )
+
+        return None
+
+    def _match_document_question(
+        self,
+        normalized: str,
+    ) -> DeterministicIntentMatch | None:
+        if (
+            re.search(r"\b(send|show|find|get|open)\b", normalized)
+            and re.search(
+                r"\b(document|file|pdf|docx|certificate|aadhaar|aadhar|passport|pan card|resume|bill|report)\b",
+                normalized,
+            )
+        ):
+            return DeterministicIntentMatch(
+                primary_intent="document_question",
+                memory_type=None,
+                action_type="search_documents",
+                importance_score=7,
+                requires_action=True,
+                requires_retrieval=True,
+                retrieval_targets=["documents"],
+                should_store=False,
+                keywords=["document"],
+                reasoning="User wants to retrieve a saved document.",
             )
 
         return None

@@ -134,3 +134,72 @@ def test_delete_memory_deletes_by_memory_id() -> None:
     service.delete_memory(memory_id=1)
 
     assert collection.last_delete == {"ids": ["1"]}
+
+
+def test_upsert_document_chunks_stores_expected_chroma_records() -> None:
+    collection = FakeVectorCollection()
+    service = VectorStoreService(collection=collection)
+
+    service.upsert_document_chunks(
+        chunks=[
+            {
+                "vector_chunk_id": "document:1:10:chunk:0",
+                "document": "Rahul Aadhaar identity document.",
+                "embedding": [0.1, 0.2],
+                "user_id": 1,
+                "document_id": 10,
+                "chunk_id": 100,
+                "chunk_index": 0,
+            }
+        ]
+    )
+
+    assert collection.last_upsert == {
+        "ids": ["document:1:10:chunk:0"],
+        "documents": ["Rahul Aadhaar identity document."],
+        "embeddings": [[0.1, 0.2]],
+        "metadatas": [
+            {
+                "user_id": 1,
+                "document_id": 10,
+                "chunk_id": 100,
+                "chunk_index": 0,
+                "vector_type": "document_chunk",
+            }
+        ],
+    }
+
+
+def test_query_document_chunks_scopes_to_document_chunk_vectors() -> None:
+    collection = FakeVectorCollection()
+    service = VectorStoreService(collection=collection)
+
+    service.query_document_chunks(
+        query_embedding=[0.1, 0.2],
+        user_id=1,
+        n_results=4,
+    )
+
+    assert collection.last_query == {
+        "query_embeddings": [[0.1, 0.2]],
+        "n_results": 4,
+        "where": {
+            "$and": [
+                {"user_id": 1},
+                {"vector_type": "document_chunk"},
+            ]
+        },
+    }
+
+
+def test_delete_document_chunks_deletes_vector_ids() -> None:
+    collection = FakeVectorCollection()
+    service = VectorStoreService(collection=collection)
+
+    service.delete_document_chunks(
+        vector_chunk_ids=["document:1:10:chunk:0", " "],
+    )
+
+    assert collection.last_delete == {
+        "ids": ["document:1:10:chunk:0"],
+    }

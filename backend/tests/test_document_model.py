@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from backend.app.db.base import Base
-from backend.app.db.models.document import Document
+from backend.app.db.models.document import Document, DocumentChunk
 from backend.app.db.models.user import User
 
 
@@ -192,3 +192,89 @@ def test_document_rejects_duplicate_checksum_for_same_user() -> None:
         return
 
     raise AssertionError("Duplicate checksum for same user should fail.")
+
+
+def test_document_can_store_chunks() -> None:
+    db = create_session()
+    create_user(db)
+
+    document = Document(
+        user_id=1,
+        title="Rahul Aadhaar Card",
+        normalized_title="rahul aadhaar card",
+        document_type="identity",
+        file_name="rahul-aadhaar.pdf",
+        file_path="storage/documents/rahul-aadhaar.pdf",
+        mime_type="application/pdf",
+        file_size=100,
+        checksum="chunk-checksum",
+        keywords=[],
+    )
+    db.add(document)
+    db.commit()
+    db.refresh(document)
+
+    chunk = DocumentChunk(
+        user_id=1,
+        document_id=document.id,
+        chunk_index=0,
+        chunk_text="Rahul Aadhaar identity document.",
+        chunk_size=32,
+        vector_chunk_id=f"document:1:{document.id}:chunk:0",
+    )
+    db.add(chunk)
+    db.commit()
+    db.refresh(document)
+
+    assert len(document.chunks) == 1
+    assert document.chunks[0].chunk_index == 0
+
+
+def test_document_chunk_rejects_duplicate_index() -> None:
+    db = create_session()
+    create_user(db)
+
+    document = Document(
+        user_id=1,
+        title="Document",
+        normalized_title="document",
+        document_type="other",
+        file_name="document.pdf",
+        file_path="storage/documents/document.pdf",
+        mime_type="application/pdf",
+        file_size=100,
+        checksum="duplicate-chunk-index",
+        keywords=[],
+    )
+    db.add(document)
+    db.commit()
+    db.refresh(document)
+
+    first_chunk = DocumentChunk(
+        user_id=1,
+        document_id=document.id,
+        chunk_index=0,
+        chunk_text="First chunk.",
+        chunk_size=12,
+        vector_chunk_id=f"document:1:{document.id}:chunk:0",
+    )
+    second_chunk = DocumentChunk(
+        user_id=1,
+        document_id=document.id,
+        chunk_index=0,
+        chunk_text="Second chunk.",
+        chunk_size=13,
+        vector_chunk_id=f"document:1:{document.id}:chunk:duplicate",
+    )
+
+    db.add(first_chunk)
+    db.commit()
+    db.add(second_chunk)
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return
+
+    raise AssertionError("Duplicate chunk index should fail.")

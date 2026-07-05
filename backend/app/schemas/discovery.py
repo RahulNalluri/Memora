@@ -98,6 +98,7 @@ class ActionType(StrEnum):
     CREATE_BIRTHDAY = "create_birthday"
     CREATE_CONTACT = "create_contact"
 
+    SAVE_DOCUMENT = "save_document"
     SEARCH_MEMORY = "search_memory"
     SEARCH_DOCUMENTS = "search_documents"
     SEARCH_EMAILS = "search_emails"
@@ -187,6 +188,7 @@ DEFAULT_ACTION_BY_INTENT = {
     PrimaryIntent.LIST_HABITS: ActionType.LIST_HABITS,
     PrimaryIntent.CREATE_BIRTHDAY: ActionType.CREATE_BIRTHDAY,
     PrimaryIntent.CREATE_CONTACT: ActionType.CREATE_CONTACT,
+    PrimaryIntent.DOCUMENT_UPLOAD: ActionType.SAVE_DOCUMENT,
     PrimaryIntent.DOCUMENT_QUESTION: ActionType.SEARCH_DOCUMENTS,
     PrimaryIntent.EMAIL_QUESTION: ActionType.SEARCH_EMAILS,
     PrimaryIntent.DAILY_BRIEFING: ActionType.GENERATE_DAILY_BRIEFING,

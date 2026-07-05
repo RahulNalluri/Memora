@@ -13,7 +13,7 @@ from backend.app.db.models.user import User
 from backend.app.db.models.watchlist import WatchlistItem
 from backend.app.db.models.daily_briefing import DailyBriefing  
 from backend.app.db.models.email import EmailAccount, EmailMessage
-from backend.app.db.models.document import Document
+from backend.app.db.models.document import Document, DocumentChunk
 
 __all__ = [
     "Birthday",
@@ -33,4 +33,5 @@ __all__ = [
     "EmailAccount",
     "EmailMessage",
     "Document",
+    "DocumentChunk",
 ]

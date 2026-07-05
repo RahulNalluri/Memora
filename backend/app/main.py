@@ -27,6 +27,7 @@ from backend.app.api.routes.birthdays import (
 from backend.app.api.routes.daily_briefings import (
     router as daily_briefings_router,
 )
+from backend.app.api.routes.documents import router as documents_router
 from backend.app.api.routes.emails import router as emails_router
 
 
@@ -86,6 +87,7 @@ app.include_router(notifications_router)
 app.include_router(habits_router)
 app.include_router(birthdays_router)
 app.include_router(daily_briefings_router)
+app.include_router(documents_router)
 app.include_router(emails_router)
 
 

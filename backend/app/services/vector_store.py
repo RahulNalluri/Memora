@@ -110,6 +110,83 @@ class VectorStoreService:
     def delete_memory(self, memory_id: int) -> None:
         self.collection.delete(ids=[str(memory_id)])
 
+    def upsert_document_chunks(
+        self,
+        *,
+        chunks: list[dict[str, Any]],
+    ) -> None:
+        if not chunks:
+            return
+
+        ids: list[str] = []
+        documents: list[str] = []
+        embeddings: list[list[float]] = []
+        metadatas: list[dict[str, Any]] = []
+
+        for chunk in chunks:
+            vector_chunk_id = str(chunk["vector_chunk_id"]).strip()
+            document = self._clean_document(str(chunk["document"]))
+            embedding = self._clean_embedding(chunk["embedding"])
+
+            if not vector_chunk_id:
+                raise EmptyVectorDocumentError(
+                    "Vector chunk id cannot be empty"
+                )
+
+            ids.append(vector_chunk_id)
+            documents.append(document)
+            embeddings.append(embedding)
+            metadatas.append(
+                {
+                    "user_id": int(chunk["user_id"]),
+                    "document_id": int(chunk["document_id"]),
+                    "chunk_id": int(chunk["chunk_id"]),
+                    "chunk_index": int(chunk["chunk_index"]),
+                    "vector_type": "document_chunk",
+                }
+            )
+
+        self.collection.upsert(
+            ids=ids,
+            documents=documents,
+            embeddings=embeddings,
+            metadatas=metadatas,
+        )
+
+    def query_document_chunks(
+        self,
+        *,
+        query_embedding: list[float],
+        user_id: int,
+        n_results: int = 5,
+    ) -> dict[str, Any]:
+        cleaned_embedding = self._clean_embedding(query_embedding)
+
+        return self.collection.query(
+            query_embeddings=[cleaned_embedding],
+            n_results=n_results,
+            where={
+                "$and": [
+                    {"user_id": user_id},
+                    {"vector_type": "document_chunk"},
+                ]
+            },
+        )
+
+    def delete_document_chunks(
+        self,
+        *,
+        vector_chunk_ids: list[str],
+    ) -> None:
+        cleaned_ids = [
+            str(vector_chunk_id).strip()
+            for vector_chunk_id in vector_chunk_ids
+            if str(vector_chunk_id).strip()
+        ]
+
+        if cleaned_ids:
+            self.collection.delete(ids=cleaned_ids)
+
     def _clean_document(self, document: str) -> str:
         cleaned_document = document.strip()
 

@@ -216,6 +216,26 @@ def make_birthday_discovery_result() -> DiscoveryResult:
     )
 
 
+def make_document_upload_discovery_result() -> DiscoveryResult:
+    return DiscoveryResult(
+        primary_intent="document_upload",
+        memory_candidate=True,
+        memory_type="document",
+        importance_score=8,
+        requires_retrieval=False,
+        retrieval_targets=[],
+        requires_llm_response=True,
+        requires_action=True,
+        action_type="save_document",
+        entities=["Rahul Aadhaar Card"],
+        keywords=["document", "aadhaar"],
+        sensitive_data_detected=False,
+        sensitive_data_types=[],
+        should_store=True,
+        reasoning="User wants to save a document.",
+    )
+
+
 def test_memory_extraction_deterministically_extracts_birthday() -> None:
     service = MemoryExtractionService(llm_provider=FakeLLMProvider(content=""))
 
@@ -241,6 +261,24 @@ def test_memory_extraction_deterministically_extracts_birthday() -> None:
     assert result.metadata["reminder_days_before"] == [7]
     assert result.metadata["reminder_time"] == "09:00:00"
     assert "birthday" in result.keywords
+
+
+def test_memory_extraction_deterministically_extracts_document_upload() -> None:
+    service = MemoryExtractionService(llm_provider=FakeLLMProvider(content=""))
+
+    result = service.extract(
+        user_message="Save this document as Rahul Aadhaar Card.",
+        discovery_result=make_document_upload_discovery_result(),
+        current_datetime=datetime(2026, 7, 5, 10, 0, 0),
+    )
+
+    assert result.memory_type == "document"
+    assert result.intent == "document_upload"
+    assert result.metadata["title"] == "Rahul Aadhaar Card"
+    assert result.metadata["document_type"] == "identity"
+    assert result.metadata["sensitivity"] == "restricted"
+    assert "document" in result.keywords
+    assert "aadhaar" in result.keywords
 
 
 def test_memory_extraction_deterministically_extracts_natural_daily_habit() -> None:

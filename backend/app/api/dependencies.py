@@ -10,6 +10,9 @@ from backend.app.services.chat import ChatService
 from backend.app.services.context_builder import ContextBuilder
 from backend.app.services.conversation import ConversationService
 from backend.app.services.discovery import DiscoveryService
+from backend.app.services.document import DocumentService
+from backend.app.services.document_indexing import DocumentIndexingService
+from backend.app.services.document_retrieval import DocumentRetrievalService
 from backend.app.services.embedding import EmbeddingService
 from backend.app.services.habit import HabitService
 from backend.app.services.habit_chat_action import (
@@ -44,6 +47,11 @@ def get_vector_store_service() -> VectorStoreService:
     return VectorStoreService()
 
 
+@lru_cache
+def get_document_vector_store_service() -> VectorStoreService:
+    return VectorStoreService(collection_name="document_chunks")
+
+
 def get_llm_provider() -> OpenAICompatibleLLMProvider:
     return OpenAICompatibleLLMProvider(
         settings=get_settings()
@@ -57,6 +65,9 @@ def get_chat_service(
     ),
     vector_store_service: VectorStoreService = Depends(
         get_vector_store_service
+    ),
+    document_vector_store_service: VectorStoreService = Depends(
+        get_document_vector_store_service
     ),
 ) -> ChatService:
     settings = get_settings()
@@ -87,6 +98,7 @@ def get_chat_service(
         habit_service=habit_service,
         default_timezone=settings.default_timezone,
     )
+    document_service = DocumentService(db=db)
 
     return ChatService(
         conversation_service=conversation_service,
@@ -104,5 +116,16 @@ def get_chat_service(
         notification_service=NotificationService(db=db),
         habit_chat_action_service=habit_chat_action_service,
         birthday_service=BirthdayService(db=db),
+        document_service=document_service,
+        document_indexing_service=DocumentIndexingService(
+            db=db,
+            embedding_service=embedding_service,
+            vector_store_service=document_vector_store_service,
+        ),
+        document_retrieval_service=DocumentRetrievalService(
+            db=db,
+            embedding_service=embedding_service,
+            vector_store_service=document_vector_store_service,
+        ),
         memory_indexing_service=memory_indexing_service,
     )

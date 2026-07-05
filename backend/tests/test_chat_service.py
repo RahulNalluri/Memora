@@ -1297,3 +1297,222 @@ def test_chat_service_creates_birthday_with_deterministic_response() -> None:
 
     assert assistant_metadata["created_birthday_id"] == 80
     assert assistant_metadata["saved_memory_id"] == 20
+
+
+class FakeDocument:
+    def __init__(self, document_id: int) -> None:
+        self.id = document_id
+        self.title = "Rahul Aadhaar Card"
+        self.file_name = "rahul-aadhaar.pdf"
+        self.file_path = "storage/documents/rahul-aadhaar.pdf"
+        self.mime_type = "application/pdf"
+
+
+class FakeDocumentService:
+    def __init__(self) -> None:
+        self.last_kwargs = None
+
+    def create_document(self, **kwargs):
+        self.last_kwargs = kwargs
+        return FakeDocument(document_id=90)
+
+
+class FakeDocumentIndexingService:
+    def __init__(self) -> None:
+        self.last_document_id = None
+        self.last_user_id = None
+
+    def index_document(self, *, document_id, user_id):
+        self.last_document_id = document_id
+        self.last_user_id = user_id
+
+
+class FakeDocumentRetrievalResult:
+    def __init__(self) -> None:
+        self.document = FakeDocument(document_id=90)
+        self.score = 10.0
+        self.sources = ["metadata", "vector"]
+        self.matched_terms = ["aadhaar"]
+        self.matched_chunk_ids = [900]
+        self.matched_chunk_previews = ["Rahul Aadhaar identity document."]
+
+
+class FakeDocumentRetrievalService:
+    def __init__(self) -> None:
+        self.last_query = None
+        self.last_user_id = None
+
+    def find_best_match(self, *, query, user_id):
+        self.last_query = query
+        self.last_user_id = user_id
+        return FakeDocumentRetrievalResult()
+
+
+def make_document_upload_discovery() -> DiscoveryResult:
+    return DiscoveryResult(
+        primary_intent="document_upload",
+        memory_candidate=True,
+        memory_type="document",
+        importance_score=8,
+        requires_retrieval=False,
+        retrieval_targets=[],
+        requires_llm_response=True,
+        requires_action=True,
+        action_type="save_document",
+        entities=["Rahul Aadhaar Card"],
+        keywords=["document", "aadhaar"],
+        sensitive_data_detected=False,
+        sensitive_data_types=[],
+        should_store=True,
+        reasoning="User wants to save a document.",
+    )
+
+
+def make_document_question_discovery() -> DiscoveryResult:
+    return DiscoveryResult(
+        primary_intent="document_question",
+        memory_candidate=False,
+        memory_type=None,
+        importance_score=7,
+        requires_retrieval=True,
+        retrieval_targets=["documents"],
+        requires_llm_response=True,
+        requires_action=True,
+        action_type="search_documents",
+        entities=["Rahul Aadhaar"],
+        keywords=["document", "aadhaar"],
+        sensitive_data_detected=False,
+        sensitive_data_types=[],
+        should_store=False,
+        reasoning="User wants to retrieve a document.",
+    )
+
+
+def make_document_upload_extraction() -> MemoryExtractionResult:
+    return MemoryExtractionResult(
+        raw_input="Save this document as Rahul Aadhaar Card.",
+        summary="User saved an identity document named Rahul Aadhaar Card.",
+        intent="document_upload",
+        memory_type="document",
+        importance_score=8,
+        confidence_score=0.9,
+        entities=[],
+        keywords=["document", "aadhaar", "identity"],
+        metadata={
+            "title": "Rahul Aadhaar Card",
+            "document_type": "identity",
+            "sensitivity": "restricted",
+        },
+    )
+
+
+def test_chat_service_saves_document_from_chat_attachment() -> None:
+    current_datetime = datetime(2026, 7, 5, 10, 0, 0)
+    conversation_service = FakeConversationService()
+    document_service = FakeDocumentService()
+    document_indexing_service = FakeDocumentIndexingService()
+
+    service = ChatService(
+        conversation_service=conversation_service,
+        discovery_service=FakeDiscoveryService(
+            discovery=make_document_upload_discovery()
+        ),
+        memory_extraction_service=(
+            FakeMemoryExtractionServiceWithResult(
+                extraction=make_document_upload_extraction()
+            )
+        ),
+        memory_service=FakeMemoryServiceWithSave(),
+        retrieval_service=FakeRetrievalService(),
+        context_builder=FakeContextBuilder(),
+        response_generation_service=(
+            FailingResponseGenerationService()
+        ),
+        document_service=document_service,
+        document_indexing_service=document_indexing_service,
+    )
+
+    response = service.handle_message(
+        request=ChatRequest(
+            message="Save this document as Rahul Aadhaar Card.",
+            user_id=1,
+            document_attachment={
+                "file_name": "rahul-aadhaar.pdf",
+                "file_path": "storage/documents/rahul-aadhaar.pdf",
+                "mime_type": "application/pdf",
+                "file_size": 87100,
+                "checksum": "checksum-document-1",
+            },
+        ),
+        current_datetime=current_datetime,
+    )
+
+    assert response.saved_memory_id == 20
+    assert response.created_document_id == 90
+    assert response.assistant_response == (
+        "Document saved successfully. You can ask me for it whenever you need it."
+    )
+
+    assert document_service.last_kwargs["title"] == "Rahul Aadhaar Card"
+    assert document_service.last_kwargs["document_type"] == "identity"
+    assert document_service.last_kwargs["sensitivity"] == "restricted"
+    assert document_service.last_kwargs["file_name"] == "rahul-aadhaar.pdf"
+    assert document_service.last_kwargs["file_extension"] == "pdf"
+    assert document_service.last_kwargs["source_message_id"] == 10
+    assert document_service.last_kwargs["source_memory_id"] == 20
+    assert document_service.last_kwargs["user_id"] == 1
+    assert document_indexing_service.last_document_id == 90
+    assert document_indexing_service.last_user_id == 1
+
+    assistant_metadata = (
+        conversation_service.saved_messages[1][
+            "message_metadata"
+        ]
+    )
+
+    assert assistant_metadata["created_document_id"] == 90
+    assert assistant_metadata["saved_memory_id"] == 20
+
+
+def test_chat_service_returns_document_for_document_question() -> None:
+    current_datetime = datetime(2026, 7, 5, 10, 0, 0)
+    conversation_service = FakeConversationService()
+    retrieval_service = FakeDocumentRetrievalService()
+
+    service = ChatService(
+        conversation_service=conversation_service,
+        discovery_service=FakeDiscoveryService(
+            discovery=make_document_question_discovery()
+        ),
+        memory_extraction_service=FakeMemoryExtractionService(),
+        memory_service=FakeMemoryService(),
+        retrieval_service=FakeRetrievalService(),
+        context_builder=FakeContextBuilder(),
+        response_generation_service=(
+            FailingResponseGenerationService()
+        ),
+        document_retrieval_service=retrieval_service,
+    )
+
+    response = service.handle_message(
+        request=ChatRequest(
+            message="Send me Rahul Aadhaar pdf.",
+            user_id=1,
+        ),
+        current_datetime=current_datetime,
+    )
+
+    assert response.assistant_response == "Here is your document: Rahul Aadhaar Card."
+    assert response.returned_document_id == 90
+    assert response.returned_document_title == "Rahul Aadhaar Card"
+    assert response.returned_document_file_name == "rahul-aadhaar.pdf"
+    assert response.returned_document_sources == ["metadata", "vector"]
+    assert retrieval_service.last_query == "Send me Rahul Aadhaar pdf."
+    assert retrieval_service.last_user_id == 1
+
+    assistant_metadata = (
+        conversation_service.saved_messages[1][
+            "message_metadata"
+        ]
+    )
+    assert assistant_metadata["returned_document_id"] == 90

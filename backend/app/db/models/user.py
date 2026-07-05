@@ -82,3 +82,8 @@ class User(Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    document_chunks = relationship(
+        "DocumentChunk",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )

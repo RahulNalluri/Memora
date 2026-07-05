@@ -202,6 +202,24 @@ class MemoryExtractionService:
             )
 
         if (
+            discovery_result.primary_intent == "document_upload"
+            and discovery_result.memory_type == "document"
+        ):
+            document_metadata = self._extract_document_metadata(user_message)
+
+            return MemoryExtractionResult(
+                raw_input=user_message,
+                summary=self._document_summary(document_metadata),
+                intent="document_upload",
+                memory_type="document",
+                importance_score=max(discovery_result.importance_score, 8),
+                confidence_score=0.9,
+                entities=self._document_entities(document_metadata),
+                keywords=self._document_keywords(document_metadata),
+                metadata=document_metadata,
+            )
+
+        if (
             discovery_result.primary_intent != "create_habit"
             or discovery_result.memory_type != "habit"
         ):
@@ -270,6 +288,203 @@ class MemoryExtractionService:
             for key, value in metadata.items()
             if value is not None
         }
+
+    def _extract_document_metadata(
+        self,
+        user_message: str,
+    ) -> dict[str, Any]:
+        normalized = self._normalize(user_message)
+        document_type = self._infer_document_type(normalized)
+        owner_name = self._extract_document_owner(user_message)
+        title = self._extract_document_title(
+            user_message=user_message,
+            owner_name=owner_name,
+            document_type=document_type,
+        )
+
+        return {
+            "title": title,
+            "document_type": document_type,
+            "owner_name": owner_name,
+            "sensitivity": self._infer_document_sensitivity(
+                document_type=document_type,
+                normalized=normalized,
+            ),
+        }
+
+    def _extract_document_title(
+        self,
+        *,
+        user_message: str,
+        owner_name: str | None,
+        document_type: str,
+    ) -> str:
+        quoted = re.search(r'"([^"]+)"|' r"'([^']+)'", user_message)
+
+        if quoted:
+            return self._clean_document_title(
+                quoted.group(1) or quoted.group(2)
+            )
+
+        patterns = (
+            r"\bsave\s+(?:this\s+)?(?:document|file|pdf|docx)\s+as\s+(.+?)(?:\.|,|$)",
+            r"\bremember\s+(?:this\s+)?(?:document|file|pdf|docx)\s+as\s+(.+?)(?:\.|,|$)",
+            r"\b(?:my|the)\s+(.+?)(?:\s+document|\s+file|\s+pdf|\.|,|$)",
+        )
+
+        for pattern in patterns:
+            match = re.search(pattern, user_message, flags=re.IGNORECASE)
+
+            if match:
+                title = self._clean_document_title(match.group(1))
+
+                if title:
+                    return title
+
+        readable_type = document_type.replace("_", " ").title()
+
+        if owner_name:
+            return f"{owner_name} {readable_type}"
+
+        return readable_type
+
+    def _clean_document_title(self, value: str) -> str:
+        title = " ".join(value.strip().split())
+        title = re.sub(
+            r"\b(send|save|store|remember|whenever|necessary|later)\b",
+            "",
+            title,
+            flags=re.IGNORECASE,
+        )
+        title = " ".join(title.split()).strip(" .,-")
+        return (title or "Document")[:255]
+
+    def _extract_document_owner(
+        self,
+        user_message: str,
+    ) -> str | None:
+        owner_patterns = (
+            r"\b([A-Z][a-z]+)'s\s+(?:aadhaar|aadhar|passport|pan card|income certificate|certificate|resume|bill|report|document|file)\b",
+            r"\b(?:owner|for)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\b",
+        )
+
+        for pattern in owner_patterns:
+            match = re.search(pattern, user_message)
+
+            if match:
+                return " ".join(match.group(1).split())[:255]
+
+        lowered = user_message.lower()
+
+        if re.search(r"\b(my|mine)\b", lowered):
+            return None
+
+        relationship_match = re.search(
+            r"\b(father|mother|dad|mom|brother|sister|wife|husband)'?s?\b",
+            lowered,
+        )
+
+        if relationship_match:
+            return relationship_match.group(1).title()
+
+        return None
+
+    def _infer_document_type(self, normalized: str) -> str:
+        if re.search(r"\b(aadhaar|aadhar|passport|pan card|license|licence)\b", normalized):
+            return "identity"
+
+        if "income certificate" in normalized:
+            return "income_certificate"
+
+        if "resume" in normalized or "cv" in normalized:
+            return "resume"
+
+        if "bill" in normalized or "invoice" in normalized:
+            return "bill"
+
+        if "medical" in normalized or "health" in normalized or "report" in normalized:
+            return "medical"
+
+        if "legal" in normalized or "agreement" in normalized:
+            return "legal"
+
+        if "certificate" in normalized:
+            return "certificate"
+
+        return "other"
+
+    def _infer_document_sensitivity(
+        self,
+        *,
+        document_type: str,
+        normalized: str,
+    ) -> str:
+        if document_type in {"identity", "medical", "legal"}:
+            return "restricted"
+
+        if re.search(r"\b(aadhaar|aadhar|pan card|passport)\b", normalized):
+            return "restricted"
+
+        if document_type in {"income_certificate", "certificate"}:
+            return "high"
+
+        return "medium"
+
+    def _document_summary(self, metadata: dict[str, Any]) -> str:
+        title = str(metadata.get("title") or "document")
+        owner_name = metadata.get("owner_name")
+        document_type = str(metadata.get("document_type") or "other").replace(
+            "_",
+            " ",
+        )
+
+        if owner_name:
+            return f"User saved {owner_name}'s {document_type} document named {title}."
+
+        return f"User saved a {document_type} document named {title}."
+
+    def _document_entities(
+        self,
+        metadata: dict[str, Any],
+    ) -> list[dict[str, str | None]]:
+        entities: list[dict[str, str | None]] = []
+
+        if metadata.get("title"):
+            entities.append(
+                {
+                    "text": str(metadata["title"]),
+                    "type": "document",
+                    "normalized_value": str(metadata["title"]).lower(),
+                }
+            )
+
+        if metadata.get("owner_name"):
+            entities.append(
+                {
+                    "text": str(metadata["owner_name"]),
+                    "type": "person",
+                    "normalized_value": str(metadata["owner_name"]).lower(),
+                }
+            )
+
+        return entities
+
+    def _document_keywords(
+        self,
+        metadata: dict[str, Any],
+    ) -> list[str]:
+        keywords = ["document"]
+
+        if metadata.get("document_type"):
+            keywords.append(str(metadata["document_type"]).replace("_", " "))
+
+        if metadata.get("title"):
+            keywords.extend(str(metadata["title"]).lower().split())
+
+        if metadata.get("owner_name"):
+            keywords.append(str(metadata["owner_name"]).lower())
+
+        return list(dict.fromkeys(keywords))[:20]
 
     def _extract_birthday_date(
         self,
