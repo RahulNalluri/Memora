@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -29,9 +30,24 @@ class OCRRequiredDocumentError(DocumentExtractionError):
     pass
 
 
+class OCRDependencyMissingError(DocumentExtractionError):
+    pass
+
+
+class OCRProcessingError(DocumentExtractionError):
+    pass
+
+
 @dataclass(frozen=True, slots=True)
 class DocumentExtractionConfig:
     max_file_size_bytes: int = 25 * 1024 * 1024
+    enable_ocr_fallback: bool = True
+    max_ocr_pdf_pages: int = 10
+    ocr_render_scale: float = 2.0
+    image_extensions: set[str] = field(
+        default_factory=lambda: {".jpg", ".jpeg", ".png", ".webp"}
+    )
+    tesseract_cmd: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,10 +97,8 @@ class DocumentExtractionService:
         if suffix == ".docx":
             return self._extract_docx(resolved_path)
 
-        if suffix in {".jpg", ".jpeg", ".png", ".webp"}:
-            raise OCRRequiredDocumentError(
-                "Image document extraction requires OCR, which is not enabled yet."
-            )
+        if suffix in self.config.image_extensions:
+            return self._extract_image_with_ocr(resolved_path)
 
         raise UnsupportedDocumentFileTypeError(
             "Unsupported document file type. Supported types: PDF, TXT, DOCX. "
@@ -141,19 +155,31 @@ class DocumentExtractionService:
                 f"[Page {page_number}]\n{cleaned_text}"
             )
 
-        return self._result_or_empty_error(
-            extracted_text="\n\n".join(extracted_sections),
+        if extracted_sections:
+            return self._result_or_empty_error(
+                extracted_text="\n\n".join(extracted_sections),
+                page_count=len(reader.pages),
+                pages=pages,
+                metadata={
+                    "extractor": "pypdf",
+                    "ocr_used": False,
+                    "supports_page_metadata": True,
+                    "note": (
+                        "pypdf extraction may be weak for scanned PDFs, tables, "
+                        "or complex layouts."
+                    ),
+                },
+            )
+
+        if not self.config.enable_ocr_fallback:
+            raise EmptyDocumentExtractionError(
+                "No text could be extracted. If this is a scanned PDF/image, "
+                "OCR is required."
+            )
+
+        return self._extract_pdf_with_ocr(
+            file_path=file_path,
             page_count=len(reader.pages),
-            pages=pages,
-            metadata={
-                "extractor": "pypdf",
-                "ocr_used": False,
-                "supports_page_metadata": True,
-                "note": (
-                    "pypdf extraction may be weak for scanned PDFs, tables, "
-                    "or complex layouts."
-                ),
-            },
         )
 
     def _extract_docx(self, file_path: Path) -> DocumentExtractionResult:
@@ -202,6 +228,163 @@ class DocumentExtractionService:
                 "table_count": len(document.tables),
             },
         )
+
+    def _extract_image_with_ocr(self, file_path: Path) -> DocumentExtractionResult:
+        if not self.config.enable_ocr_fallback:
+            raise OCRRequiredDocumentError(
+                "Image document extraction requires OCR, but OCR fallback is disabled."
+            )
+
+        text = self._ocr_image_file(file_path)
+
+        return self._result_or_empty_error(
+            extracted_text=text,
+            page_count=1,
+            pages=[
+                DocumentExtractedPage(
+                    page_number=1,
+                    text=text.strip(),
+                )
+            ],
+            metadata={
+                "extractor": "pytesseract",
+                "ocr_used": True,
+                "supports_page_metadata": True,
+                "source_type": "image",
+            },
+        )
+
+    def _extract_pdf_with_ocr(
+        self,
+        *,
+        file_path: Path,
+        page_count: int,
+    ) -> DocumentExtractionResult:
+        pages: list[DocumentExtractedPage] = []
+        extracted_sections: list[str] = []
+        rendered_page_count = min(page_count, self.config.max_ocr_pdf_pages)
+
+        for page_number, image_bytes in self._render_pdf_pages_for_ocr(
+            file_path=file_path,
+            max_pages=rendered_page_count,
+        ):
+            page_text = self._ocr_image_bytes(image_bytes).strip()
+
+            if not page_text:
+                continue
+
+            pages.append(
+                DocumentExtractedPage(
+                    page_number=page_number,
+                    text=page_text,
+                )
+            )
+            extracted_sections.append(f"[Page {page_number}]\n{page_text}")
+
+        return self._result_or_empty_error(
+            extracted_text="\n\n".join(extracted_sections),
+            page_count=page_count,
+            pages=pages,
+            metadata={
+                "extractor": "pypdf+pymupdf+pytesseract",
+                "ocr_used": True,
+                "supports_page_metadata": True,
+                "source_type": "pdf",
+                "ocr_page_limit": self.config.max_ocr_pdf_pages,
+                "ocr_pages_processed": rendered_page_count,
+                "note": (
+                    "OCR fallback was used because normal PDF text extraction "
+                    "returned no selectable text."
+                ),
+            },
+        )
+
+    def _render_pdf_pages_for_ocr(
+        self,
+        *,
+        file_path: Path,
+        max_pages: int,
+    ):
+        try:
+            import fitz
+        except ImportError as error:
+            raise OCRDependencyMissingError(
+                "PDF OCR fallback requires PyMuPDF. Install it with: "
+                "python -m pip install PyMuPDF"
+            ) from error
+
+        try:
+            pdf_document = fitz.open(str(file_path))
+        except Exception as error:
+            raise OCRProcessingError("PDF could not be rendered for OCR.") from error
+
+        try:
+            matrix = fitz.Matrix(
+                self.config.ocr_render_scale,
+                self.config.ocr_render_scale,
+            )
+
+            for page_index in range(min(len(pdf_document), max_pages)):
+                page = pdf_document.load_page(page_index)
+                pixmap = page.get_pixmap(matrix=matrix, alpha=False)
+                yield page_index + 1, pixmap.tobytes("png")
+        finally:
+            pdf_document.close()
+
+    def _ocr_image_file(self, file_path: Path) -> str:
+        try:
+            from PIL import Image
+        except ImportError as error:
+            raise OCRDependencyMissingError(
+                "Image OCR requires Pillow."
+            ) from error
+
+        try:
+            with Image.open(file_path) as image:
+                return self._ocr_image(image)
+        except DocumentExtractionError:
+            raise
+        except Exception as error:
+            raise OCRProcessingError("Image OCR failed.") from error
+
+    def _ocr_image_bytes(self, image_bytes: bytes) -> str:
+        try:
+            from PIL import Image
+        except ImportError as error:
+            raise OCRDependencyMissingError(
+                "PDF OCR requires Pillow."
+            ) from error
+
+        try:
+            with Image.open(BytesIO(image_bytes)) as image:
+                return self._ocr_image(image)
+        except DocumentExtractionError:
+            raise
+        except Exception as error:
+            raise OCRProcessingError("PDF page OCR failed.") from error
+
+    def _ocr_image(self, image) -> str:
+        try:
+            import pytesseract
+            from pytesseract import TesseractNotFoundError
+        except ImportError as error:
+            raise OCRDependencyMissingError(
+                "OCR requires pytesseract. Install it with: "
+                "python -m pip install pytesseract"
+            ) from error
+
+        if self.config.tesseract_cmd:
+            pytesseract.pytesseract.tesseract_cmd = self.config.tesseract_cmd
+
+        try:
+            return pytesseract.image_to_string(image)
+        except TesseractNotFoundError as error:
+            raise OCRDependencyMissingError(
+                "Tesseract OCR executable was not found. Install Tesseract "
+                "and add it to PATH, or configure tesseract_cmd."
+            ) from error
+        except Exception as error:
+            raise OCRProcessingError("Tesseract OCR failed.") from error
 
     def _validate_file_size(self, file_path: Path) -> None:
         file_size = file_path.stat().st_size

@@ -7,9 +7,63 @@ from dataclasses import dataclass, field
 
 @dataclass(frozen=True, slots=True)
 class DocumentKeywordConfig:
-    max_frequency_terms: int = 30
+    max_frequency_terms: int = 12
     max_phrase_keywords: int = 20
     min_token_length: int = 2
+    known_short_terms: set[str] = field(
+        default_factory=lambda: {
+            "cv",
+            "dob",
+            "id",
+            "it",
+            "pan",
+            "po",
+            "qr",
+        }
+    )
+    ocr_noise_terms: set[str] = field(
+        default_factory=lambda: {
+            "ard",
+            "cs0",
+            "d0h",
+            "erded",
+            "hl",
+            "mm",
+            "se",
+            "tsao",
+            "uo",
+            "veeco",
+            "wor",
+        }
+    )
+    generic_document_terms: set[str] = field(
+        default_factory=lambda: {
+            "address",
+            "app",
+            "authentication",
+            "avail",
+            "available",
+            "birth",
+            "citizenship",
+            "code",
+            "date",
+            "details",
+            "enrolment",
+            "gov",
+            "government",
+            "holder",
+            "india",
+            "information",
+            "number",
+            "online",
+            "proof",
+            "services",
+            "should",
+            "using",
+            "verified",
+            "word",
+        }
+    )
     aliases: dict[str, list[str]] = field(
         default_factory=lambda: {
             "aadhaar": ["aadhar", "adhar", "uidai", "identity"],
@@ -112,6 +166,9 @@ class DocumentKeywordService:
                 continue
 
             if self._looks_like_noise(token):
+                continue
+
+            if token in self.config.generic_document_terms:
                 continue
 
             frequency[token] = frequency.get(token, 0) + 1
@@ -242,17 +299,43 @@ class DocumentKeywordService:
         return " ".join(normalized.casefold().split())
 
     def _is_useful_token(self, token: str) -> bool:
+        if token in self.config.known_short_terms:
+            return True
+
         return (
-            len(token) >= self.config.min_token_length
+            len(token) >= max(self.config.min_token_length, 3)
             and token not in self._stopwords()
+            and token not in self.config.ocr_noise_terms
             and not token.isdigit()
+            and not self._looks_like_mixed_ocr_noise(token)
         )
 
     def _looks_like_noise(self, token: str) -> bool:
+        if token in self.config.known_short_terms:
+            return False
+
+        if token in self.config.ocr_noise_terms:
+            return True
+
         if len(set(token)) <= 1:
             return True
 
         if len(token) > 40:
+            return True
+
+        if self._looks_like_mixed_ocr_noise(token):
+            return True
+
+        return False
+
+    def _looks_like_mixed_ocr_noise(self, token: str) -> bool:
+        if token in self.config.known_short_terms:
+            return False
+
+        has_alpha = any(character.isalpha() for character in token)
+        has_digit = any(character.isdigit() for character in token)
+
+        if has_alpha and has_digit and len(token) <= 4:
             return True
 
         return False
@@ -273,6 +356,7 @@ class DocumentKeywordService:
             "from",
             "has",
             "have",
+            "he",
             "in",
             "is",
             "it",

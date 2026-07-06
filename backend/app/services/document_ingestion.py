@@ -45,13 +45,24 @@ class UnsafeDocumentPathError(DocumentIngestionError):
 @dataclass(frozen=True, slots=True)
 class DocumentIngestionConfig:
     allowed_extensions: set[str] = field(
-        default_factory=lambda: {".pdf", ".txt", ".docx"}
+        default_factory=lambda: {
+            ".pdf",
+            ".txt",
+            ".docx",
+            ".jpg",
+            ".jpeg",
+            ".png",
+            ".webp",
+        }
     )
     allowed_mime_types: set[str] = field(
         default_factory=lambda: {
             "application/pdf",
             "text/plain",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "image/jpeg",
+            "image/png",
+            "image/webp",
         }
     )
     index_immediately: bool = True
