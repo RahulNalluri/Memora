@@ -20,6 +20,7 @@ import {
   Clapperboard,
   Clock3,
   ExternalLink,
+  FileText,
   Flame,
   Inbox,
   Loader2,
@@ -279,12 +280,28 @@ type ChatApiResponse = {
   created_notification_id?: number | null;
   created_habit_id?: number | null;
   created_birthday_id?: number | null;
+  returned_document_id?: number | null;
+  returned_document_title?: string | null;
+  returned_document_file_name?: string | null;
+  returned_document_file_path?: string | null;
+  returned_document_mime_type?: string | null;
+  returned_document_sources?: string[] | null;
+};
+
+type ChatReturnedDocument = {
+  id: number;
+  title: string;
+  fileName: string;
+  filePath?: string | null;
+  mimeType?: string | null;
+  sources: string[];
 };
 
 type ChatThreadMessage = {
   id: string;
   role: "user" | "assistant";
   content: string;
+  document?: ChatReturnedDocument | null;
 };
 
 const API_BASE_URL =
@@ -309,20 +326,6 @@ const sessionItems = [
   "Today's plan",
   "Recent memory context",
   "Pending actions"
-];
-
-const quickActions = [
-  "Create a reminder",
-  "Show today's habits",
-  "Summarize important emails",
-  "Plan my pending work"
-];
-
-const focusItems: Array<{ label: string; value: string; icon: IconType }> = [
-  { label: "Due today", value: "5", icon: CalendarClock },
-  { label: "Habits open", value: "3", icon: Flame },
-  { label: "Important mail", value: "2", icon: Inbox },
-  { label: "Next reminder", value: "6 PM", icon: TimerReset }
 ];
 
 export default function Home() {
@@ -557,7 +560,8 @@ function ChatHome({
         {
           id: `assistant-${response.assistant_message_id ?? Date.now()}`,
           role: "assistant",
-          content: response.assistant_response
+          content: response.assistant_response,
+          document: chatReturnedDocument(response)
         }
       ]);
 
@@ -613,7 +617,10 @@ function ChatHome({
                       : "bg-[var(--surface-soft)] text-[var(--text-primary)]"
                   }`}
                 >
-                  {message.content}
+                  <p>{message.content}</p>
+                  {message.role === "assistant" && message.document ? (
+                    <ChatDocumentCard document={message.document} />
+                  ) : null}
                 </div>
               </div>
             ))}
@@ -642,23 +649,138 @@ function ChatHome({
           onSend={sendMessage}
         />
 
-        <div className="mt-5 flex w-full max-w-3xl flex-wrap justify-center gap-2">
-          {quickActions.map((action) => (
-            <button
-              key={action}
-              type="button"
-              onClick={() => setDraft(action)}
-              className="rounded-full border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 py-2 text-sm text-[var(--text-primary)] transition hover:border-[var(--accent)] hover:bg-[var(--surface-hover)]"
-            >
-              {action}
-            </button>
-          ))}
-        </div>
       </section>
-
-      <FocusStrip />
     </>
   );
+}
+
+function chatReturnedDocument(
+  response: ChatApiResponse
+): ChatReturnedDocument | null {
+  if (!response.returned_document_id) {
+    return null;
+  }
+
+  return {
+    id: response.returned_document_id,
+    title:
+      response.returned_document_title ||
+      response.returned_document_file_name ||
+      "Returned document",
+    fileName: response.returned_document_file_name || "Document",
+    filePath: response.returned_document_file_path,
+    mimeType: response.returned_document_mime_type,
+    sources: Array.isArray(response.returned_document_sources)
+      ? response.returned_document_sources
+      : []
+  };
+}
+
+function ChatDocumentCard({ document }: { document: ChatReturnedDocument }) {
+  const [copied, setCopied] = useState(false);
+  const fileKind = documentFileKind(document);
+  const detailsUrl = `${API_BASE_URL}/documents/${document.id}`;
+
+  async function copyDocumentPath() {
+    if (!document.filePath || !navigator.clipboard) {
+      return;
+    }
+
+    await navigator.clipboard.writeText(document.filePath);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1400);
+  }
+
+  return (
+    <div className="mt-3 overflow-hidden rounded-lg border border-[var(--border-soft)] bg-[rgba(4,12,14,0.32)] shadow-surface">
+      <div className="flex items-start gap-3 p-3">
+        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-[var(--border-soft)] bg-[var(--active-bg)] text-[var(--active-text)]">
+          <FileText className="h-5 w-5" />
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="truncate text-sm font-semibold text-[var(--text-strong)]">
+              {document.title}
+            </p>
+            <span className="rounded-full border border-[var(--border-soft)] bg-[var(--surface-soft)] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              {fileKind}
+            </span>
+          </div>
+
+          <p className="mt-1 truncate text-xs text-[var(--text-muted)]">
+            {document.fileName}
+          </p>
+
+          {document.sources.length > 0 ? (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {document.sources.slice(0, 4).map((source) => (
+                <span
+                  key={source}
+                  className="rounded-full bg-[var(--surface-hover)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)]"
+                >
+                  {humanizeSource(source)}
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-soft)] px-3 py-2">
+        {document.filePath ? (
+          <button
+            type="button"
+            onClick={copyDocumentPath}
+            className="rounded-full border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent)] hover:bg-[var(--surface-hover)]"
+          >
+            {copied ? "Path copied" : "Copy path"}
+          </button>
+        ) : null}
+
+        <a
+          href={detailsUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-soft)] bg-[var(--active-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--active-text)] transition hover:opacity-90"
+        >
+          Open details
+          <ExternalLink className="h-3.5 w-3.5" />
+        </a>
+      </div>
+    </div>
+  );
+}
+
+function documentFileKind(document: ChatReturnedDocument) {
+  const mimeType = document.mimeType?.toLowerCase() ?? "";
+  const fileName = document.fileName.toLowerCase();
+
+  if (mimeType.includes("pdf") || fileName.endsWith(".pdf")) {
+    return "PDF";
+  }
+
+  if (
+    mimeType.includes("word") ||
+    fileName.endsWith(".doc") ||
+    fileName.endsWith(".docx")
+  ) {
+    return "DOC";
+  }
+
+  if (mimeType.includes("text") || fileName.endsWith(".txt")) {
+    return "TXT";
+  }
+
+  return "FILE";
+}
+
+function humanizeSource(source: string) {
+  return source
+    .split("_")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
 }
 
 function EmailWorkspace() {
@@ -3095,28 +3217,6 @@ function ChatComposer({
         </div>
       </div>
     </form>
-  );
-}
-
-function FocusStrip() {
-  return (
-    <section className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      {focusItems.map((item) => (
-        <div
-          key={item.label}
-          className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl"
-        >
-          <div className="flex items-center justify-between">
-            <item.icon className="h-4 w-4 text-[var(--accent)]" />
-            <ChevronRight className="h-4 w-4 text-[var(--text-muted)]" />
-          </div>
-          <p className="mt-4 text-2xl font-semibold text-[var(--text-strong)]">
-            {item.value}
-          </p>
-          <p className="mt-1 text-sm text-[var(--text-muted)]">{item.label}</p>
-        </div>
-      ))}
-    </section>
   );
 }
 
