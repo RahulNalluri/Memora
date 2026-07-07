@@ -20,8 +20,13 @@ class FakeEmbeddingService:
 
 
 class FakeVectorStoreService:
-    def __init__(self, chunk_id: int) -> None:
+    def __init__(
+        self,
+        chunk_id: int | None = None,
+        chunk_ids: list[int] | None = None,
+    ) -> None:
         self.chunk_id = chunk_id
+        self.chunk_ids = chunk_ids
         self.last_query = None
 
     def query_document_chunks(self, *, query_embedding, user_id, n_results):
@@ -30,10 +35,18 @@ class FakeVectorStoreService:
             "user_id": user_id,
             "n_results": n_results,
         }
+        chunk_ids = self.chunk_ids or [self.chunk_id]
         return {
-            "ids": [["document:1:1:chunk:0"]],
-            "metadatas": [[{"chunk_id": self.chunk_id}]],
-            "distances": [[0.2]],
+            "ids": [
+                [
+                    f"document:1:{index + 1}:chunk:0"
+                    for index, _chunk_id in enumerate(chunk_ids)
+                ]
+            ],
+            "metadatas": [
+                [{"chunk_id": chunk_id} for chunk_id in chunk_ids]
+            ],
+            "distances": [[0.2 for _chunk_id in chunk_ids]],
         }
 
 
@@ -333,3 +346,40 @@ def test_document_retrieval_supports_custom_stopwords_and_synonyms() -> None:
 
     assert results
     assert results[0].document.id == document.id
+
+
+def test_document_retrieval_suppresses_wrong_type_vector_matches() -> None:
+    db = create_session()
+    create_user(db)
+    resume_document, resume_chunk = create_document_with_chunk(
+        db,
+        title="Rahul Resume Latest AI",
+        document_type="resume",
+        sensitivity="medium",
+        chunk_text="Rahul software engineering resume with Python and AI projects.",
+        checksum="resume-vector-match",
+    )
+    _aadhaar_document, aadhaar_chunk = create_document_with_chunk(
+        db,
+        title="Rahul Aadhaar",
+        document_type="identity",
+        sensitivity="restricted",
+        chunk_text="Rahul Aadhaar identity proof issued by UIDAI.",
+        checksum="aadhaar-vector-noise",
+    )
+    service = DocumentRetrievalService(
+        db=db,
+        embedding_service=FakeEmbeddingService(),
+        vector_store_service=FakeVectorStoreService(
+            chunk_ids=[resume_chunk.id, aadhaar_chunk.id]
+        ),
+    )
+
+    results = service.search_hybrid(
+        query="send me my latest resume",
+        user_id=1,
+        limit=5,
+    )
+
+    assert [result.document.id for result in results] == [resume_document.id]
+    assert "vector" in results[0].sources

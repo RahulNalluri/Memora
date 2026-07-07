@@ -30,6 +30,7 @@ class DocumentRetrievalScoringConfig:
     vector_base_score: float = 8.0
     exact_title_bonus: float = 8.0
     exact_owner_bonus: float = 5.0
+    inferred_type_bonus: float = 6.0
     sensitivity_boost: dict[str, float] = field(
         default_factory=lambda: {
             "restricted": 1.0,
@@ -124,6 +125,9 @@ class DocumentRetrievalService:
     ) -> list[DocumentRetrievalResult]:
         cleaned_query = " ".join(query.split())
         resolved_limit = limit or self.config.default_limit
+        inferred_document_type = document_type or self._infer_document_type(
+            cleaned_query
+        )
 
         if not cleaned_query:
             return []
@@ -135,6 +139,7 @@ class DocumentRetrievalService:
             user_id=user_id,
             status=status,
             document_type=document_type,
+            inferred_document_type=inferred_document_type,
             sensitivity=sensitivity,
             results_by_document_id=results_by_document_id,
         )
@@ -143,6 +148,7 @@ class DocumentRetrievalService:
             user_id=user_id,
             status=status,
             document_type=document_type,
+            inferred_document_type=inferred_document_type,
             sensitivity=sensitivity,
             results_by_document_id=results_by_document_id,
         )
@@ -152,12 +158,18 @@ class DocumentRetrievalService:
             limit=resolved_limit,
             status=status,
             document_type=document_type,
+            inferred_document_type=inferred_document_type,
             sensitivity=sensitivity,
             results_by_document_id=results_by_document_id,
         )
 
+        filtered_results = self._filter_results_for_inferred_type(
+            results=list(results_by_document_id.values()),
+            inferred_document_type=inferred_document_type,
+        )
+
         results = sorted(
-            results_by_document_id.values(),
+            filtered_results,
             key=lambda result: (
                 result.score,
                 result.document.updated_at,
@@ -201,6 +213,7 @@ class DocumentRetrievalService:
         status: str,
         document_type: str | None,
         sensitivity: str | None,
+        inferred_document_type: str | None,
         results_by_document_id: dict[int, DocumentRetrievalResult],
     ) -> None:
         terms = self._query_terms(query)
@@ -256,6 +269,12 @@ class DocumentRetrievalService:
             if document.normalized_owner_name == normalized_query:
                 score += self.scoring_config.exact_owner_bonus
 
+            if (
+                inferred_document_type is not None
+                and document.document_type == inferred_document_type
+            ):
+                score += self.scoring_config.inferred_type_bonus
+
             self._add_or_update_result(
                 document=document,
                 score=score,
@@ -287,6 +306,7 @@ class DocumentRetrievalService:
         status: str,
         document_type: str | None,
         sensitivity: str | None,
+        inferred_document_type: str | None,
         results_by_document_id: dict[int, DocumentRetrievalResult],
     ) -> None:
         terms = self._query_terms(query)
@@ -317,9 +337,17 @@ class DocumentRetrievalService:
         )
 
         for chunk, document in rows:
+            score = self.scoring_config.chunk_keyword_score
+
+            if (
+                inferred_document_type is not None
+                and document.document_type == inferred_document_type
+            ):
+                score += self.scoring_config.inferred_type_bonus
+
             self._add_or_update_result(
                 document=document,
-                score=self.scoring_config.chunk_keyword_score,
+                score=score,
                 source="chunk_keyword",
                 matched_terms=terms,
                 chunk=chunk,
@@ -334,6 +362,7 @@ class DocumentRetrievalService:
         limit: int,
         status: str,
         document_type: str | None,
+        inferred_document_type: str | None,
         sensitivity: str | None,
         results_by_document_id: dict[int, DocumentRetrievalResult],
     ) -> None:
@@ -378,12 +407,19 @@ class DocumentRetrievalService:
 
             chunk, document = row
             distance = distances[index] if index < len(distances) else None
+            score = self._vector_score(distance)
+
+            if (
+                inferred_document_type is not None
+                and document.document_type == inferred_document_type
+            ):
+                score += self.scoring_config.inferred_type_bonus
 
             self._add_or_update_result(
                 document=document,
-                score=self._vector_score(distance),
+                score=score,
                 source="vector",
-                matched_terms=[query],
+                matched_terms=[],
                 chunk=chunk,
                 results_by_document_id=results_by_document_id,
             )
@@ -512,6 +548,82 @@ class DocumentRetrievalService:
 
         if cleaned and cleaned not in values:
             values.append(cleaned)
+
+    def _infer_document_type(self, query: str) -> str | None:
+        terms = set(self._query_terms(query))
+        normalized_query = self._normalize_text(query)
+
+        rules: tuple[tuple[str, set[str]], ...] = (
+            ("resume", {"resume", "cv", "curriculum vitae"}),
+            (
+                "identity",
+                {
+                    "aadhaar",
+                    "aadhar",
+                    "adhar",
+                    "uidai",
+                    "pan",
+                    "passport",
+                    "identity",
+                },
+            ),
+            (
+                "income_certificate",
+                {"income certificate", "income", "salary", "earnings"},
+            ),
+            ("medical", {"medical", "health", "report"}),
+            ("bill", {"bill", "invoice", "receipt"}),
+            ("certificate", {"certificate", "proof"}),
+            ("education", {"marksheet", "degree", "education", "academic"}),
+            ("legal", {"legal", "agreement", "contract"}),
+        )
+
+        for document_type, triggers in rules:
+            for trigger in triggers:
+                if " " in trigger and trigger in normalized_query:
+                    return document_type
+
+                if trigger in terms:
+                    return document_type
+
+        return None
+
+    def _filter_results_for_inferred_type(
+        self,
+        *,
+        results: list[DocumentRetrievalResult],
+        inferred_document_type: str | None,
+    ) -> list[DocumentRetrievalResult]:
+        if inferred_document_type is None:
+            return results
+
+        matching_type_results = [
+            result
+            for result in results
+            if result.document.document_type == inferred_document_type
+        ]
+
+        if not matching_type_results:
+            return results
+
+        filtered_results: list[DocumentRetrievalResult] = []
+
+        for result in results:
+            if result.document.document_type == inferred_document_type:
+                filtered_results.append(result)
+                continue
+
+            non_vector_sources = [
+                source for source in result.sources if source != "vector"
+            ]
+
+            if not non_vector_sources:
+                continue
+
+            if {"metadata", "keyword"}.intersection(non_vector_sources):
+                filtered_results.append(result)
+
+        return filtered_results
 
     def _preview(self, value: str) -> str:
         cleaned = " ".join(value.split())

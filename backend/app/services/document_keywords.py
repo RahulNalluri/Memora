@@ -29,6 +29,7 @@ class DocumentKeywordConfig:
             "erded",
             "hl",
             "mm",
+            "olving",
             "se",
             "tsao",
             "uo",
@@ -240,12 +241,9 @@ class DocumentKeywordService:
         identifiers: dict[str, list[str]] = {}
 
         pan_numbers = re.findall(r"\b[a-z]{5}[0-9]{4}[a-z]\b", normalized)
-        aadhaar_like = re.findall(
-            r"\b(?:[0-9][\s-]?){12}\b",
-            normalized,
-        )
+        aadhaar_like = self._extract_aadhaar_numbers(normalized)
         invoice_numbers = re.findall(
-            r"\b(?:invoice|inv|bill)\s*(?:no|number|#)?\s*[:\-]?\s*([a-z0-9\-\/]{4,})\b",
+            r"\b(?:invoice\s*(?:no|number|#)?|inv(?:\s+|#|:|-))\s*[:\-]?\s*([a-z0-9][a-z0-9\-\/]{3,})\b",
             normalized,
         )
         roll_numbers = re.findall(
@@ -257,9 +255,7 @@ class DocumentKeywordService:
             identifiers["pan_numbers"] = self._dedupe(pan_numbers)
 
         if aadhaar_like:
-            identifiers["aadhaar_numbers"] = self._dedupe(
-                ["".join(re.findall(r"\d", value)) for value in aadhaar_like]
-            )
+            identifiers["aadhaar_numbers"] = self._dedupe(aadhaar_like)
 
         if invoice_numbers:
             identifiers["invoice_numbers"] = self._dedupe(invoice_numbers)
@@ -268,6 +264,35 @@ class DocumentKeywordService:
             identifiers["roll_numbers"] = self._dedupe(roll_numbers)
 
         return identifiers
+
+    def _extract_aadhaar_numbers(self, normalized_text: str) -> list[str]:
+        if not re.search(r"\b(aadhaar|aadhar|adhar|uidai)\b", normalized_text):
+            return []
+
+        aadhaar_numbers: list[str] = []
+
+        for match in re.finditer(r"(?:\d[\s-]?){12}", normalized_text):
+            start = max(0, match.start() - 80)
+            end = min(len(normalized_text), match.end() + 80)
+            context = normalized_text[start:end]
+
+            if not re.search(r"\b(aadhaar|aadhar|adhar|uidai)\b", context):
+                continue
+
+            digits = "".join(re.findall(r"\d", match.group(0)))
+
+            if not self._looks_like_phone_number_context(context):
+                aadhaar_numbers.append(digits)
+
+        return self._dedupe(aadhaar_numbers)
+
+    def _looks_like_phone_number_context(self, context: str) -> bool:
+        return bool(
+            re.search(
+                r"\b(phone|mobile|contact|tel|telephone|whatsapp)\b|\+91",
+                context,
+            )
+        )
 
     def _expand_aliases(self, keywords: list[str]) -> list[str]:
         expanded: list[str] = []
