@@ -100,7 +100,9 @@ class DocumentIngestionService:
         self.indexing_service = indexing_service or DocumentIndexingService(
             db=db,
             embedding_service=EmbeddingService(),
-            vector_store_service=VectorStoreService(),
+            vector_store_service=VectorStoreService(
+                collection_name="document_chunks"
+            ),
             chunking_service=DocumentChunkingService(
                 config=DocumentChunkingConfig(
                     target_chars=900,

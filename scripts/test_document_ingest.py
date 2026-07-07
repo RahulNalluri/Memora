@@ -51,7 +51,9 @@ def print_retrieval_results(
     retrieval_service = DocumentRetrievalService(
         db=db,
         embedding_service=EmbeddingService(),
-        vector_store_service=VectorStoreService(),
+        vector_store_service=VectorStoreService(
+            collection_name="document_chunks"
+        ),
     )
 
     results = retrieval_service.search_hybrid(
