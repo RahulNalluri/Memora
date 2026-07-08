@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import FileResponse
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
@@ -208,6 +210,45 @@ def get_document(
         )
 
     return document
+
+
+@router.get("/{document_id}/download")
+def download_document(
+    document_id: int,
+    user_id: int = 1,
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    document_service = DocumentService(db=db)
+    document = document_service.get_document(
+        document_id=document_id,
+        user_id=user_id,
+    )
+
+    if document is None or document.status != DocumentStatus.ACTIVE:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document not found.",
+        )
+
+    if document.storage_provider != "local":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Document is not stored in local filesystem storage.",
+        )
+
+    document_path = Path(document.file_path).expanduser().resolve()
+
+    if not document_path.exists() or not document_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document file not found.",
+        )
+
+    return FileResponse(
+        path=document_path,
+        media_type=document.mime_type,
+        filename=document.file_name,
+    )
 
 
 @router.get("/{document_id}/versions", response_model=list[DocumentRead])

@@ -23,6 +23,8 @@ class FakeDocument:
         document_type: str = "identity",
         owner_name: str = "Rahul",
         status: str = "active",
+        file_path: str = "storage/documents/rahul-aadhaar.pdf",
+        storage_provider: str = "local",
     ) -> None:
         self.id = document_id
         self.user_id = 1
@@ -31,11 +33,11 @@ class FakeDocument:
         self.owner_name = owner_name
         self.file_name = "rahul-aadhaar.pdf"
         self.file_extension = "pdf"
-        self.file_path = "storage/documents/rahul-aadhaar.pdf"
+        self.file_path = file_path
         self.mime_type = "application/pdf"
         self.file_size = 87100
         self.checksum = f"checksum-{document_id}"
-        self.storage_provider = "local"
+        self.storage_provider = storage_provider
         self.sensitivity = "restricted"
         self.processing_status = "completed"
         self.extraction_error = None
@@ -139,6 +141,20 @@ class MissingDocumentService(FakeDocumentService):
 
     def update_document(self, *, document_id, request, user_id=1):
         raise DocumentNotFoundError("Document not found.")
+
+
+class ArchivedDocumentService(FakeDocumentService):
+    def get_document(self, *, document_id, user_id=1):
+        return FakeDocument(document_id=document_id, status="archived")
+
+
+class RemoteDocumentService(FakeDocumentService):
+    def get_document(self, *, document_id, user_id=1):
+        return FakeDocument(
+            document_id=document_id,
+            file_path="s3://memora/documents/rahul-aadhaar.pdf",
+            storage_provider="s3",
+        )
 
 
 def override_get_db():
@@ -306,6 +322,111 @@ def test_get_document_returns_404_for_missing_document(monkeypatch) -> None:
         response = client.get("/documents/404")
 
         assert response.status_code == 404
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_download_document_returns_file(monkeypatch, tmp_path) -> None:
+    document_path = tmp_path / "rahul-aadhaar.pdf"
+    document_path.write_bytes(b"%PDF-1.4 test pdf")
+
+    class DownloadDocumentService(FakeDocumentService):
+        def get_document(self, *, document_id, user_id=1):
+            assert document_id == 1
+            assert user_id == 1
+            return FakeDocument(
+                document_id=document_id,
+                file_path=str(document_path),
+            )
+
+    monkeypatch.setattr(
+        "backend.app.api.routes.documents.DocumentService",
+        DownloadDocumentService,
+    )
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        client = TestClient(app)
+        response = client.get("/documents/1/download")
+
+        assert response.status_code == 200
+        assert response.content == b"%PDF-1.4 test pdf"
+        assert response.headers["content-type"] == "application/pdf"
+        assert "rahul-aadhaar.pdf" in response.headers["content-disposition"]
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_download_document_returns_404_for_missing_document(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "backend.app.api.routes.documents.DocumentService",
+        MissingDocumentService,
+    )
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        client = TestClient(app)
+        response = client.get("/documents/404/download")
+
+        assert response.status_code == 404
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_download_document_returns_404_for_missing_file(monkeypatch, tmp_path) -> None:
+    missing_path = tmp_path / "missing.pdf"
+
+    class MissingFileDocumentService(FakeDocumentService):
+        def get_document(self, *, document_id, user_id=1):
+            return FakeDocument(
+                document_id=document_id,
+                file_path=str(missing_path),
+            )
+
+    monkeypatch.setattr(
+        "backend.app.api.routes.documents.DocumentService",
+        MissingFileDocumentService,
+    )
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        client = TestClient(app)
+        response = client.get("/documents/1/download")
+
+        assert response.status_code == 404
+        assert response.json()["detail"] == "Document file not found."
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_download_document_returns_404_for_archived_document(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "backend.app.api.routes.documents.DocumentService",
+        ArchivedDocumentService,
+    )
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        client = TestClient(app)
+        response = client.get("/documents/1/download")
+
+        assert response.status_code == 404
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_download_document_rejects_remote_storage(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "backend.app.api.routes.documents.DocumentService",
+        RemoteDocumentService,
+    )
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        client = TestClient(app)
+        response = client.get("/documents/1/download")
+
+        assert response.status_code == 409
     finally:
         app.dependency_overrides.clear()
 

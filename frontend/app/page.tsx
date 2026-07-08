@@ -308,6 +308,7 @@ const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000";
 
 const DEFAULT_TIMEZONE = "Asia/Kolkata";
+const API_REQUEST_TIMEOUT_MS = 30000;
 
 const modules: Array<{ label: ModuleLabel; icon: IconType }> = [
   { label: "Chat", icon: Sparkles },
@@ -679,7 +680,7 @@ function chatReturnedDocument(
 function ChatDocumentCard({ document }: { document: ChatReturnedDocument }) {
   const [copied, setCopied] = useState(false);
   const fileKind = documentFileKind(document);
-  const detailsUrl = `${API_BASE_URL}/documents/${document.id}`;
+  const downloadUrl = `${API_BASE_URL}/documents/${document.id}/download`;
 
   async function copyDocumentPath() {
     if (!document.filePath || !navigator.clipboard) {
@@ -739,12 +740,12 @@ function ChatDocumentCard({ document }: { document: ChatReturnedDocument }) {
         ) : null}
 
         <a
-          href={detailsUrl}
+          href={downloadUrl}
           target="_blank"
           rel="noreferrer"
           className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-soft)] bg-[var(--active-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--active-text)] transition hover:opacity-90"
         >
-          Open details
+          Open file
           <ExternalLink className="h-3.5 w-3.5" />
         </a>
       </div>
@@ -3274,7 +3275,7 @@ function MemoraLogo({ size }: { size: "small" | "large" | "intro" }) {
 }
 
 async function apiGet<T>(path: string): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await apiFetch(path, {
     headers: {
       Accept: "application/json"
     }
@@ -3287,7 +3288,7 @@ async function apiPost<T = unknown>(
   path: string,
   body: Record<string, unknown>
 ): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await apiFetch(path, {
     method: "POST",
     headers: {
       Accept: "application/json",
@@ -3303,7 +3304,7 @@ async function apiPut<T = unknown>(
   path: string,
   body: Record<string, unknown>
 ): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await apiFetch(path, {
     method: "PUT",
     headers: {
       Accept: "application/json",
@@ -3319,7 +3320,7 @@ async function apiPatch<T = unknown>(
   path: string,
   body: Record<string, unknown>
 ): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await apiFetch(path, {
     method: "PATCH",
     headers: {
       Accept: "application/json",
@@ -3329,6 +3330,31 @@ async function apiPatch<T = unknown>(
   });
 
   return parseApiResponse<T>(response);
+}
+
+async function apiFetch(path: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(
+    () => controller.abort(),
+    API_REQUEST_TIMEOUT_MS,
+  );
+
+  try {
+    return await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      signal: controller.signal
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new Error(
+        "Memora took too long to respond. Please try again in a moment.",
+      );
+    }
+
+    throw error;
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
 }
 
 async function parseApiResponse<T>(response: Response): Promise<T> {
