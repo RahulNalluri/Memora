@@ -584,72 +584,81 @@ function ChatHome({
 
   return (
     <>
-      <section className="flex h-full min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto overscroll-contain py-8 text-center sm:py-10">
-        {messages.length === 0 ? (
-          <>
-            <div className="mb-7">
-              <MemoraLogo size="large" />
-            </div>
+      <section className="flex h-full min-h-0 flex-1 flex-col items-center text-center">
+        <div
+          className={`flex min-h-0 w-full flex-1 flex-col overflow-y-auto overscroll-contain py-8 sm:py-10 ${
+            messages.length === 0
+              ? "items-center justify-center"
+              : "items-center justify-end"
+          }`}
+        >
+          {messages.length === 0 ? (
+            <>
+              <div className="mb-7">
+                <MemoraLogo size="large" />
+              </div>
 
-            <p className="text-sm font-medium uppercase tracking-[0.18em] text-[var(--accent)]">
-              Personal Assistant
-            </p>
-            <h1 className="mt-4 max-w-3xl text-3xl font-semibold leading-tight text-[var(--text-strong)] sm:text-5xl">
-              Ready when you are.
-            </h1>
-            <p className="mt-3 max-w-2xl text-sm leading-6 text-[var(--text-muted)] sm:text-base">
-              Ask Memora to remember, retrieve, schedule, summarize, track, or
-              brief your day.
-            </p>
-          </>
-        ) : (
-          <div className="mb-5 flex w-full max-w-3xl flex-1 flex-col justify-end space-y-3 text-left">
-            {messages.map((message) => (
-              <div
-                key={message.id}
-                className={`flex ${
-                  message.role === "user" ? "justify-end" : "justify-start"
-                }`}
-              >
+              <p className="text-sm font-medium uppercase tracking-[0.18em] text-[var(--accent)]">
+                Personal Assistant
+              </p>
+              <h1 className="mt-4 max-w-3xl text-3xl font-semibold leading-tight text-[var(--text-strong)] sm:text-5xl">
+                Ready when you are.
+              </h1>
+              <p className="mt-3 max-w-2xl text-sm leading-6 text-[var(--text-muted)] sm:text-base">
+                Ask Memora to remember, retrieve, schedule, summarize, track, or
+                brief your day.
+              </p>
+            </>
+          ) : (
+            <div className="flex min-h-full w-full max-w-3xl flex-col justify-end space-y-3 text-left">
+              {messages.map((message) => (
                 <div
-                  className={`max-w-[86%] rounded-lg border border-[var(--border-soft)] px-4 py-3 text-sm leading-6 shadow-surface ${
-                    message.role === "user"
-                      ? "bg-[var(--send-bg)] text-[var(--send-text)]"
-                      : "bg-[var(--surface-soft)] text-[var(--text-primary)]"
+                  key={message.id}
+                  className={`flex ${
+                    message.role === "user" ? "justify-end" : "justify-start"
                   }`}
                 >
-                  <p>{message.content}</p>
-                  {message.role === "assistant" && message.document ? (
-                    <ChatDocumentCard document={message.document} />
-                  ) : null}
+                  <div
+                    className={`max-w-[86%] rounded-lg border border-[var(--border-soft)] px-4 py-3 text-sm leading-6 shadow-surface ${
+                      message.role === "user"
+                        ? "bg-[var(--send-bg)] text-[var(--send-text)]"
+                        : "bg-[var(--surface-soft)] text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <p>{message.content}</p>
+                    {message.role === "assistant" && message.document ? (
+                      <ChatDocumentCard document={message.document} />
+                    ) : null}
+                  </div>
                 </div>
-              </div>
-            ))}
-            {sending ? (
-              <div className="flex justify-start">
-                <div className="inline-flex items-center gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--text-muted)] shadow-surface">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Memora is thinking
+              ))}
+              {sending ? (
+                <div className="flex justify-start">
+                  <div className="inline-flex items-center gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--text-muted)] shadow-surface">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Memora is thinking
+                  </div>
                 </div>
-              </div>
-            ) : null}
-          </div>
-        )}
+              ) : null}
+            </div>
+          )}
+        </div>
 
         {error ? (
-          <div className="mb-3 flex w-full max-w-3xl items-start gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-3 text-left text-sm text-[var(--text-primary)]">
+          <div className="mb-3 flex w-full max-w-3xl shrink-0 items-start gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-3 text-left text-sm text-[var(--text-primary)]">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
             <span>{error}</span>
           </div>
         ) : null}
 
-        <ChatComposer
-          draft={draft}
-          sending={sending}
-          setDraft={setDraft}
-          onSend={sendMessage}
-        />
-
+        <div className="flex w-full shrink-0 justify-center pb-4 pt-2 sm:pb-6">
+          <ChatComposer
+            draft={draft}
+            sending={sending}
+            setDraft={setDraft}
+            onSend={sendMessage}
+          />
+        </div>
       </section>
     </>
   );
@@ -678,77 +687,39 @@ function chatReturnedDocument(
 }
 
 function ChatDocumentCard({ document }: { document: ChatReturnedDocument }) {
-  const [copied, setCopied] = useState(false);
   const fileKind = documentFileKind(document);
   const downloadUrl = `${API_BASE_URL}/documents/${document.id}/download`;
 
-  async function copyDocumentPath() {
-    if (!document.filePath || !navigator.clipboard) {
-      return;
-    }
-
-    await navigator.clipboard.writeText(document.filePath);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1400);
-  }
-
   return (
-    <div className="mt-3 overflow-hidden rounded-lg border border-[var(--border-soft)] bg-[rgba(4,12,14,0.32)] shadow-surface">
-      <div className="flex items-start gap-3 p-3">
-        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-[var(--border-soft)] bg-[var(--active-bg)] text-[var(--active-text)]">
-          <FileText className="h-5 w-5" />
-        </div>
+    <div className="mt-3 flex items-center gap-3 rounded-lg border border-[var(--border-soft)] bg-[rgba(4,12,14,0.32)] p-3 shadow-surface">
+      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-[var(--border-soft)] bg-[var(--active-bg)] text-[var(--active-text)]">
+        <FileText className="h-5 w-5" />
+      </div>
 
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="truncate text-sm font-semibold text-[var(--text-strong)]">
-              {document.title}
-            </p>
-            <span className="rounded-full border border-[var(--border-soft)] bg-[var(--surface-soft)] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">
-              {fileKind}
-            </span>
-          </div>
-
-          <p className="mt-1 truncate text-xs text-[var(--text-muted)]">
-            {document.fileName}
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 items-center gap-2">
+          <p className="truncate text-sm font-semibold text-[var(--text-strong)]">
+            {document.title}
           </p>
-
-          {document.sources.length > 0 ? (
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {document.sources.slice(0, 4).map((source) => (
-                <span
-                  key={source}
-                  className="rounded-full bg-[var(--surface-hover)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)]"
-                >
-                  {humanizeSource(source)}
-                </span>
-              ))}
-            </div>
-          ) : null}
+          <span className="shrink-0 rounded-full border border-[var(--border-soft)] bg-[var(--surface-soft)] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">
+            {fileKind}
+          </span>
         </div>
+
+        <p className="mt-1 truncate text-xs text-[var(--text-muted)]">
+          {document.fileName}
+        </p>
       </div>
 
-      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-soft)] px-3 py-2">
-        {document.filePath ? (
-          <button
-            type="button"
-            onClick={copyDocumentPath}
-            className="rounded-full border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent)] hover:bg-[var(--surface-hover)]"
-          >
-            {copied ? "Path copied" : "Copy path"}
-          </button>
-        ) : null}
-
-        <a
-          href={downloadUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-soft)] bg-[var(--active-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--active-text)] transition hover:opacity-90"
-        >
-          Open file
-          <ExternalLink className="h-3.5 w-3.5" />
-        </a>
-      </div>
+      <a
+        href={downloadUrl}
+        target="_blank"
+        rel="noreferrer"
+        aria-label={`Open ${document.title}`}
+        className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[var(--active-bg)] text-[var(--active-text)] transition hover:opacity-90"
+      >
+        <ExternalLink className="h-4 w-4" />
+      </a>
     </div>
   );
 }
@@ -3171,7 +3142,7 @@ function ChatComposer({
   }
 
   return (
-    <form className="mt-8 w-full max-w-3xl" onSubmit={handleSubmit}>
+    <form className="w-full max-w-3xl" onSubmit={handleSubmit}>
       <div className="rounded-[28px] border border-[var(--border-soft)] bg-[var(--composer-bg)] p-2 shadow-[0_22px_80px_rgba(0,0,0,0.38)] backdrop-blur-2xl">
         <div className="flex items-end gap-2">
           <button
