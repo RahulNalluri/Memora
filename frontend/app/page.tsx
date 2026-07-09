@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   ComponentType,
   Dispatch,
@@ -288,6 +288,14 @@ type ChatApiResponse = {
   returned_document_sources?: string[] | null;
 };
 
+type DocumentRead = {
+  id: number;
+  title: string;
+  file_name: string;
+  file_path: string;
+  mime_type: string;
+};
+
 type ChatReturnedDocument = {
   id: number;
   title: string;
@@ -339,6 +347,7 @@ export default function Home() {
   const [chatMessages, setChatMessages] = useState<ChatThreadMessage[]>([]);
   const [chatDraft, setChatDraft] = useState("");
   const [chatSending, setChatSending] = useState(false);
+  const [chatUploading, setChatUploading] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -397,12 +406,14 @@ export default function Home() {
                   error={chatError}
                   messages={chatMessages}
                   sending={chatSending}
+                  uploading={chatUploading}
                   setActiveModule={setActiveModule}
                   setConversationId={setChatConversationId}
                   setDraft={setChatDraft}
                   setError={setChatError}
                   setMessages={setChatMessages}
                   setSending={setChatSending}
+                  setUploading={setChatUploading}
                 />
               )}
             </div>
@@ -508,24 +519,28 @@ function ChatHome({
   error,
   messages,
   sending,
+  uploading,
   setActiveModule,
   setConversationId,
   setDraft,
   setError,
   setMessages,
-  setSending
+  setSending,
+  setUploading
 }: {
   conversationId: number | null;
   draft: string;
   error: string | null;
   messages: ChatThreadMessage[];
   sending: boolean;
+  uploading: boolean;
   setActiveModule: (module: ModuleLabel) => void;
   setConversationId: Dispatch<SetStateAction<number | null>>;
   setDraft: Dispatch<SetStateAction<string>>;
   setError: Dispatch<SetStateAction<string | null>>;
   setMessages: Dispatch<SetStateAction<ChatThreadMessage[]>>;
   setSending: Dispatch<SetStateAction<boolean>>;
+  setUploading: Dispatch<SetStateAction<boolean>>;
 }) {
   async function sendMessage(message: string) {
     const cleanedMessage = message.trim();
@@ -579,6 +594,43 @@ function ChatHome({
       setError(errorMessage(caughtError, "chat"));
     } finally {
       setSending(false);
+    }
+  }
+
+  async function uploadDocument(file: File) {
+    if (sending || uploading) {
+      return;
+    }
+
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("title", fileNameToTitle(file.name));
+    formData.append("document_type", "other");
+    formData.append("sensitivity", "medium");
+    formData.append("user_id", "1");
+
+    setUploading(true);
+    setError(null);
+
+    try {
+      const document = await apiForm<DocumentRead>(
+        "/documents/upload",
+        formData,
+      );
+
+      setMessages((currentMessages) => [
+        ...currentMessages,
+        {
+          id: `assistant-upload-${document.id}-${Date.now()}`,
+          role: "assistant",
+          content: `Saved your document: ${document.title}.`,
+          document: documentReadToChatDocument(document)
+        }
+      ]);
+    } catch (caughtError) {
+      setError(errorMessage(caughtError, "document upload"));
+    } finally {
+      setUploading(false);
     }
   }
 
@@ -640,6 +692,14 @@ function ChatHome({
                   </div>
                 </div>
               ) : null}
+              {uploading ? (
+                <div className="flex justify-start">
+                  <div className="inline-flex items-center gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--text-muted)] shadow-surface">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Saving your document
+                  </div>
+                </div>
+              ) : null}
             </div>
           )}
         </div>
@@ -654,9 +714,10 @@ function ChatHome({
         <div className="flex w-full shrink-0 justify-center pb-4 pt-2 sm:pb-6">
           <ChatComposer
             draft={draft}
-            sending={sending}
+            sending={sending || uploading}
             setDraft={setDraft}
             onSend={sendMessage}
+            onUpload={uploadDocument}
           />
         </div>
       </section>
@@ -684,6 +745,26 @@ function chatReturnedDocument(
       ? response.returned_document_sources
       : []
   };
+}
+
+function documentReadToChatDocument(document: DocumentRead): ChatReturnedDocument {
+  return {
+    id: document.id,
+    title: document.title,
+    fileName: document.file_name,
+    filePath: document.file_path,
+    mimeType: document.mime_type,
+    sources: []
+  };
+}
+
+function fileNameToTitle(fileName: string) {
+  const baseName = fileName.replace(/\.[^/.]+$/, "");
+  return baseName
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
 function ChatDocumentCard({ document }: { document: ChatReturnedDocument }) {
@@ -3129,13 +3210,17 @@ function ChatComposer({
   draft,
   sending,
   setDraft,
-  onSend
+  onSend,
+  onUpload
 }: {
   draft: string;
   sending: boolean;
   setDraft: (value: string) => void;
   onSend: (message: string) => Promise<void>;
+  onUpload: (file: File) => Promise<void>;
 }) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void onSend(draft);
@@ -3148,10 +3233,27 @@ function ChatComposer({
           <button
             type="button"
             aria-label="Attach file"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={sending}
             className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-[var(--text-muted)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--text-strong)]"
           >
             <Paperclip className="h-5 w-5" />
           </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".pdf,.txt,.docx,.jpg,.jpeg,.png,.webp,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png,image/webp"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+
+              if (file) {
+                void onUpload(file);
+              }
+
+              event.target.value = "";
+            }}
+          />
           <textarea
             rows={1}
             aria-label="Message Memora"
@@ -3266,6 +3368,21 @@ async function apiPost<T = unknown>(
       "Content-Type": "application/json"
     },
     body: JSON.stringify(body)
+  });
+
+  return parseApiResponse<T>(response);
+}
+
+async function apiForm<T = unknown>(
+  path: string,
+  body: FormData,
+): Promise<T> {
+  const response = await apiFetch(path, {
+    method: "POST",
+    headers: {
+      Accept: "application/json"
+    },
+    body
   });
 
   return parseApiResponse<T>(response);

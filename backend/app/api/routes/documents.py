@@ -2,12 +2,24 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
+import shutil
+from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    UploadFile,
+    status,
+)
 from fastapi.responses import FileResponse
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
+from backend.app.core.config import get_settings
 from backend.app.db.session import get_db
 from backend.app.schemas.document import (
     DocumentCreateRequest,
@@ -27,9 +39,52 @@ from backend.app.services.document import (
     InvalidDocumentDataError,
     InvalidDocumentStateTransitionError,
 )
+from backend.app.services.document_extraction import DocumentExtractionError
+from backend.app.services.document_indexing import DocumentIndexingFailedError
+from backend.app.services.document_ingestion import (
+    DocumentIngestionError,
+    DocumentIngestionService,
+    UnsafeDocumentPathError,
+    UnsupportedDocumentIngestionFileError,
+)
 
 
 router = APIRouter(prefix="/documents", tags=["documents"])
+
+
+def _safe_upload_file_name(file_name: str) -> str:
+    candidate = Path(file_name).name.strip()
+
+    if not candidate:
+        return f"document-{uuid4().hex}"
+
+    safe_name = "".join(
+        character
+        if character.isalnum() or character in {".", "-", "_", " "}
+        else "_"
+        for character in candidate
+    ).strip(" .")
+
+    return safe_name or f"document-{uuid4().hex}"
+
+
+def _document_upload_path(
+    *,
+    upload_file_name: str,
+    user_id: int,
+) -> Path:
+    settings = get_settings()
+    upload_dir = (
+        Path(settings.upload_dir)
+        .expanduser()
+        .resolve()
+        / "documents"
+        / f"user_{user_id}"
+    )
+    upload_dir.mkdir(parents=True, exist_ok=True)
+
+    safe_file_name = _safe_upload_file_name(upload_file_name)
+    return upload_dir / f"{uuid4().hex}_{safe_file_name}"
 
 
 @router.get("", response_model=list[DocumentRead])
@@ -189,6 +244,78 @@ def create_document(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(error),
         ) from error
+
+
+@router.post(
+    "/upload",
+    response_model=DocumentRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def upload_document(
+    file: UploadFile = File(...),
+    title: str | None = Form(default=None, max_length=255),
+    document_type: DocumentType = Form(default=DocumentType.OTHER),
+    owner_name: str | None = Form(default=None, max_length=255),
+    sensitivity: DocumentSensitivity = Form(default=DocumentSensitivity.MEDIUM),
+    user_id: int = Form(default=1),
+    db: Session = Depends(get_db),
+) -> DocumentRead:
+    if not file.filename:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Uploaded document must include a filename.",
+        )
+
+    upload_path = _document_upload_path(
+        upload_file_name=file.filename,
+        user_id=user_id,
+    )
+
+    try:
+        with upload_path.open("wb") as destination:
+            shutil.copyfileobj(file.file, destination)
+
+        ingestion_service = DocumentIngestionService(db=db)
+        result = ingestion_service.ingest_local_file(
+            file_path=upload_path,
+            title=title,
+            document_type=document_type,
+            owner_name=owner_name,
+            sensitivity=sensitivity,
+            user_id=user_id,
+            extra_metadata={
+                "source": "chat_upload",
+                "uploaded_file_name": file.filename,
+            },
+            index_immediately=True,
+        )
+
+        return result.document
+    except UnsupportedDocumentIngestionFileError as error:
+        upload_path.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=str(error),
+        ) from error
+    except (UnsafeDocumentPathError, DocumentExtractionError) as error:
+        upload_path.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
+    except DocumentIndexingFailedError as error:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Document was saved but indexing failed.",
+        ) from error
+    except DocumentIngestionError as error:
+        upload_path.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(error),
+        ) from error
+    finally:
+        file.file.close()
 
 
 @router.get("/{document_id}", response_model=DocumentRead)

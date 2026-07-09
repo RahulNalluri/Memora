@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -9,6 +10,10 @@ from backend.app.main import app
 from backend.app.services.document import (
     DocumentNotFoundError,
     DuplicateDocumentError,
+)
+from backend.app.services.document_extraction import EmptyDocumentExtractionError
+from backend.app.services.document_ingestion import (
+    UnsupportedDocumentIngestionFileError,
 )
 
 
@@ -157,6 +162,65 @@ class RemoteDocumentService(FakeDocumentService):
         )
 
 
+class FakeDocumentIngestionResult:
+    def __init__(self, document: FakeDocument) -> None:
+        self.document = document
+        self.extracted_character_count = 23
+        self.keyword_count = 2
+        self.chunk_count = 1
+        self.vector_chunk_ids = ["document:1:1:chunk:0"]
+        self.reused_existing_document = False
+        self.indexed = True
+
+
+class FakeDocumentIngestionService:
+    def __init__(self, db) -> None:
+        pass
+
+    def ingest_local_file(
+        self,
+        *,
+        file_path,
+        title=None,
+        document_type="other",
+        owner_name=None,
+        sensitivity="medium",
+        user_id=None,
+        extra_metadata=None,
+        index_immediately=None,
+    ):
+        resolved_path = Path(file_path)
+        assert resolved_path.exists()
+        assert resolved_path.read_bytes() == b"pdf bytes"
+        assert title == "Rahul Aadhaar"
+        assert document_type == "identity"
+        assert owner_name == "Rahul"
+        assert sensitivity == "restricted"
+        assert user_id == 1
+        assert extra_metadata["source"] == "chat_upload"
+        assert extra_metadata["uploaded_file_name"] == "rahul-aadhaar.pdf"
+        assert index_immediately is True
+
+        return FakeDocumentIngestionResult(
+            FakeDocument(
+                title="Rahul Aadhaar",
+                file_path=str(resolved_path),
+            )
+        )
+
+
+class UnsupportedDocumentIngestionService(FakeDocumentIngestionService):
+    def ingest_local_file(self, **kwargs):
+        raise UnsupportedDocumentIngestionFileError("Unsupported document file.")
+
+
+class FailedExtractionDocumentIngestionService(FakeDocumentIngestionService):
+    def ingest_local_file(self, **kwargs):
+        raise EmptyDocumentExtractionError(
+            "No text could be extracted. If this is a scanned PDF/image, OCR is required."
+        )
+
+
 def override_get_db():
     yield None
 
@@ -291,6 +355,117 @@ def test_create_document_rejects_invalid_payload() -> None:
     )
 
     assert response.status_code == 422
+
+
+def test_upload_document_ingests_uploaded_file(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(
+        "backend.app.api.routes.documents.DocumentIngestionService",
+        FakeDocumentIngestionService,
+    )
+    monkeypatch.setattr(
+        "backend.app.api.routes.documents._document_upload_path",
+        lambda upload_file_name, user_id: tmp_path / upload_file_name,
+    )
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        client = TestClient(app)
+        response = client.post(
+            "/documents/upload",
+            data={
+                "title": "Rahul Aadhaar",
+                "document_type": "identity",
+                "owner_name": "Rahul",
+                "sensitivity": "restricted",
+                "user_id": "1",
+            },
+            files={
+                "file": (
+                    "rahul-aadhaar.pdf",
+                    b"pdf bytes",
+                    "application/pdf",
+                )
+            },
+        )
+
+        assert response.status_code == 201
+        payload = response.json()
+        assert payload["title"] == "Rahul Aadhaar"
+        assert payload["file_name"] == "rahul-aadhaar.pdf"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_upload_document_rejects_missing_filename() -> None:
+    client = TestClient(app)
+
+    response = client.post(
+        "/documents/upload",
+        files={"file": ("", b"pdf bytes", "application/pdf")},
+    )
+
+    assert response.status_code == 422
+
+
+def test_upload_document_rejects_unsupported_file(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(
+        "backend.app.api.routes.documents.DocumentIngestionService",
+        UnsupportedDocumentIngestionService,
+    )
+    monkeypatch.setattr(
+        "backend.app.api.routes.documents._document_upload_path",
+        lambda upload_file_name, user_id: tmp_path / upload_file_name,
+    )
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        client = TestClient(app)
+        response = client.post(
+            "/documents/upload",
+            files={
+                "file": (
+                    "malware.exe",
+                    b"pdf bytes",
+                    "application/octet-stream",
+                )
+            },
+        )
+
+        assert response.status_code == 415
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_upload_document_returns_400_for_extraction_failure(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    monkeypatch.setattr(
+        "backend.app.api.routes.documents.DocumentIngestionService",
+        FailedExtractionDocumentIngestionService,
+    )
+    monkeypatch.setattr(
+        "backend.app.api.routes.documents._document_upload_path",
+        lambda upload_file_name, user_id: tmp_path / upload_file_name,
+    )
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        client = TestClient(app)
+        response = client.post(
+            "/documents/upload",
+            files={
+                "file": (
+                    "scanned.pdf",
+                    b"pdf bytes",
+                    "application/pdf",
+                )
+            },
+        )
+
+        assert response.status_code == 400
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_get_document_returns_document(monkeypatch) -> None:
