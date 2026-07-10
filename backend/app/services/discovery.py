@@ -299,7 +299,7 @@ class DiscoveryService:
         if (
             re.search(r"\b(save|store|remember|upload|add)\b", normalized)
             and re.search(
-                r"\b(document|file|pdf|docx|certificate|aadhaar|aadhar|passport|pan card|resume|bill|report)\b",
+                r"\b(document|documents|doc|docs|file|files|pdf|pdfs|docx|certificate|aadhaar|aadhar|passport|pan card|resume|bill|report)\b",
                 normalized,
             )
         ):
@@ -323,7 +323,7 @@ class DiscoveryService:
         if (
             re.search(r"\b(send|show|find|get|open)\b", normalized)
             and re.search(
-                r"\b(document|file|pdf|docx|certificate|aadhaar|aadhar|passport|pan card|resume|bill|report)\b",
+                r"\b(document|documents|doc|docs|file|files|pdf|pdfs|docx|certificate|aadhaar|aadhar|passport|pan card|resume|bill|report)\b",
                 normalized,
             )
         ):

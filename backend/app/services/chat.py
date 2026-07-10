@@ -1,8 +1,10 @@
-from datetime import UTC, datetime, timedelta
+import re
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 from backend.app.schemas.chat import ChatRequest, ChatResponse
 from backend.app.schemas.discovery import DiscoveryResult
+from backend.app.schemas.document import DocumentSearchQuery
 from backend.app.schemas.memory_extraction import MemoryExtractionResult
 from backend.app.services.birthday import (
     BirthdayService,
@@ -184,11 +186,20 @@ class ChatService:
                 user_id=request.user_id,
             )
         )
-        returned_document = self._retrieve_document_if_needed(
+        document_list_response = self._list_documents_if_needed(
             discovery=discovery,
             user_message=request.message,
+            current_datetime=current_datetime,
             user_id=request.user_id,
         )
+        returned_document = None
+
+        if document_list_response is None:
+            returned_document = self._retrieve_document_if_needed(
+                discovery=discovery,
+                user_message=request.message,
+                user_id=request.user_id,
+            )
 
         retrieval_results = []
         retrieved_context = (
@@ -231,6 +242,8 @@ class ChatService:
             )
         elif document_action_message is not None:
             assistant_response = document_action_message
+        elif document_list_response is not None:
+            assistant_response = document_list_response
         elif returned_document is not None:
             assistant_response = (
                 f"Here is your document: {returned_document.document.title}."
@@ -736,6 +749,147 @@ class ChatService:
             sources=["metadata"],
             matched_terms=[user_message],
         )
+
+    def _list_documents_if_needed(
+        self,
+        *,
+        discovery: DiscoveryResult,
+        user_message: str,
+        current_datetime: datetime,
+        user_id: int,
+    ) -> str | None:
+        if discovery.primary_intent != "document_question":
+            return None
+
+        if self.document_service is None:
+            return None
+
+        if not self._is_document_list_request(user_message):
+            return None
+
+        created_after, created_before, label = self._document_upload_window(
+            user_message=user_message,
+            current_datetime=current_datetime,
+        )
+
+        documents = self.document_service.list_documents(
+            query=DocumentSearchQuery(
+                status="active",
+                created_after=created_after,
+                created_before=created_before,
+                limit=20,
+            ),
+            user_id=user_id,
+        )
+
+        if not documents:
+            return f"I could not find any documents uploaded {label}."
+
+        lines = [
+            f"Documents uploaded {label}:",
+            *[
+                (
+                    f"{index}. {document.title} "
+                    f"({document.document_type.replace('_', ' ')})"
+                )
+                for index, document in enumerate(documents, start=1)
+            ],
+        ]
+
+        if len(documents) == 20:
+            lines.append("Showing the latest 20 documents.")
+
+        return "\n".join(lines)
+
+    def _is_document_list_request(self, user_message: str) -> bool:
+        normalized = user_message.casefold()
+
+        has_document_term = re.search(
+            r"\b(document|documents|doc|docs|file|files|pdf|pdfs)\b",
+            normalized,
+        )
+        has_list_term = re.search(
+            r"\b(list|show|send|give|what|which|uploaded|uploads)\b",
+            normalized,
+        )
+        has_range_term = re.search(
+            r"\b(today|yesterday|this week|last week|this month|last month|week|month)\b",
+            normalized,
+        )
+
+        return bool(has_document_term and has_list_term and has_range_term)
+
+    def _document_upload_window(
+        self,
+        *,
+        user_message: str,
+        current_datetime: datetime,
+    ) -> tuple[datetime, datetime, str]:
+        normalized = user_message.casefold()
+        now = self._ensure_utc_aware(current_datetime)
+        today = now.date()
+
+        if "yesterday" in normalized:
+            start_date = today - timedelta(days=1)
+            end_date = today
+            label = "yesterday"
+        elif "last week" in normalized:
+            this_week_start = today - timedelta(days=today.weekday())
+            start_date = this_week_start - timedelta(days=7)
+            end_date = this_week_start
+            label = "last week"
+        elif "last month" in normalized:
+            this_month_start = today.replace(day=1)
+            last_month_end = this_month_start
+
+            if this_month_start.month == 1:
+                start_date = this_month_start.replace(
+                    year=this_month_start.year - 1,
+                    month=12,
+                    day=1,
+                )
+            else:
+                start_date = this_month_start.replace(
+                    month=this_month_start.month - 1,
+                    day=1,
+                )
+
+            end_date = last_month_end
+            label = "last month"
+        elif "this month" in normalized or "month" in normalized:
+            start_date = today.replace(day=1)
+            if start_date.month == 12:
+                end_date = start_date.replace(
+                    year=start_date.year + 1,
+                    month=1,
+                    day=1,
+                )
+            else:
+                end_date = start_date.replace(
+                    month=start_date.month + 1,
+                    day=1,
+                )
+            label = "this month"
+        elif "today" in normalized:
+            start_date = today
+            end_date = today + timedelta(days=1)
+            label = "today"
+        else:
+            start_date = today - timedelta(days=today.weekday())
+            end_date = start_date + timedelta(days=7)
+            label = "this week"
+
+        return (
+            datetime.combine(start_date, time.min, tzinfo=UTC),
+            datetime.combine(end_date, time.min, tzinfo=UTC),
+            label,
+        )
+
+    def _ensure_utc_aware(self, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            return value.replace(tzinfo=UTC)
+
+        return value.astimezone(UTC)
 
     def _create_reminder_and_notification_if_needed(
         self,

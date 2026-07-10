@@ -512,6 +512,20 @@ class DocumentService:
                 == self._normalize_key(query.owner_name),
             )
 
+        if query.created_after is not None:
+            documents_query = documents_query.filter(
+                Document.created_at >= self._to_utc_naive(
+                    query.created_after
+                ),
+            )
+
+        if query.created_before is not None:
+            documents_query = documents_query.filter(
+                Document.created_at <= self._to_utc_naive(
+                    query.created_before
+                ),
+            )
+
         if query.expires_after is not None:
             documents_query = documents_query.filter(
                 Document.expires_at >= self._to_utc_naive(

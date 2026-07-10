@@ -143,6 +143,20 @@ def test_discovery_detects_document_question_without_llm() -> None:
     assert result.should_store is False
 
 
+def test_discovery_detects_document_list_question_without_llm() -> None:
+    service = DiscoveryService(llm_provider=FailingLLMProvider())
+
+    result = service.discover(
+        user_message="Send me the list of docs I uploaded this month.",
+        current_datetime=datetime(2026, 7, 5, tzinfo=UTC),
+    )
+
+    assert result.primary_intent == "document_question"
+    assert result.action_type == "search_documents"
+    assert result.requires_retrieval is True
+    assert "documents" in result.retrieval_targets
+
+
 def test_discovery_service_uses_llm_for_unclear_message() -> None:
     fake_provider = FakeLLMProvider(
         content="""

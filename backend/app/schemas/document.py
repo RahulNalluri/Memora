@@ -234,6 +234,8 @@ class DocumentSearchQuery(BaseModel):
     sensitivity: DocumentSensitivity | None = None
     processing_status: DocumentProcessingStatus | None = None
     status: DocumentStatus = DocumentStatus.ACTIVE
+    created_before: datetime | None = None
+    created_after: datetime | None = None
     expires_before: datetime | None = None
     expires_after: datetime | None = None
     limit: int = Field(default=20, ge=1, le=100)
@@ -261,7 +263,16 @@ class DocumentSearchQuery(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def validate_expiry_range(self):
+    def validate_date_ranges(self):
+        if (
+            self.created_before is not None
+            and self.created_after is not None
+            and self.created_before < self.created_after
+        ):
+            raise ValueError(
+                "Document created_before cannot be earlier than created_after."
+            )
+
         if (
             self.expires_before is not None
             and self.expires_after is not None

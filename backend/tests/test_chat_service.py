@@ -1303,6 +1303,7 @@ class FakeDocument:
     def __init__(self, document_id: int) -> None:
         self.id = document_id
         self.title = "Rahul Aadhaar Card"
+        self.document_type = "identity"
         self.file_name = "rahul-aadhaar.pdf"
         self.file_path = "storage/documents/rahul-aadhaar.pdf"
         self.mime_type = "application/pdf"
@@ -1314,6 +1315,8 @@ class FakeDocumentService:
         self.last_query = None
         self.last_user_id = None
         self.match = None
+        self.documents = []
+        self.last_list_query = None
 
     def create_document(self, **kwargs):
         self.last_kwargs = kwargs
@@ -1323,6 +1326,11 @@ class FakeDocumentService:
         self.last_query = query
         self.last_user_id = user_id
         return self.match
+
+    def list_documents(self, *, query, user_id):
+        self.last_list_query = query
+        self.last_user_id = user_id
+        return self.documents
 
 
 class FakeDocumentIndexingService:
@@ -1561,4 +1569,58 @@ def test_chat_service_uses_fast_document_match_before_vector_retrieval() -> None
     assert response.returned_document_sources == ["metadata"]
     assert document_service.last_query == "Send me my Tata Crucible certificate."
     assert document_service.last_user_id == 1
+    assert retrieval_service.last_query is None
+
+
+def test_chat_service_lists_documents_uploaded_this_month() -> None:
+    current_datetime = datetime(2026, 7, 15, 10, 0, 0)
+    conversation_service = FakeConversationService()
+    document_service = FakeDocumentService()
+    first_document = FakeDocument(document_id=91)
+    first_document.title = "Tata Crucible Certificate"
+    first_document.document_type = "certificate"
+    second_document = FakeDocument(document_id=92)
+    second_document.title = "Qualcomm AI Upskilling Certificate"
+    second_document.document_type = "certificate"
+    document_service.documents = [first_document, second_document]
+    retrieval_service = FakeDocumentRetrievalService()
+
+    service = ChatService(
+        conversation_service=conversation_service,
+        discovery_service=FakeDiscoveryService(
+            discovery=make_document_question_discovery()
+        ),
+        memory_extraction_service=FakeMemoryExtractionService(),
+        memory_service=FakeMemoryService(),
+        retrieval_service=FakeRetrievalService(),
+        context_builder=FakeContextBuilder(),
+        response_generation_service=(
+            FailingResponseGenerationService()
+        ),
+        document_service=document_service,
+        document_retrieval_service=retrieval_service,
+    )
+
+    response = service.handle_message(
+        request=ChatRequest(
+            message="Send me the list of docs I uploaded this month.",
+            user_id=1,
+        ),
+        current_datetime=current_datetime,
+    )
+
+    assert response.returned_document_id is None
+    assert response.assistant_response == (
+        "Documents uploaded this month:\n"
+        "1. Tata Crucible Certificate (certificate)\n"
+        "2. Qualcomm AI Upskilling Certificate (certificate)"
+    )
+    assert document_service.last_list_query.status == "active"
+    assert document_service.last_list_query.limit == 20
+    assert document_service.last_list_query.created_after.isoformat() == (
+        "2026-07-01T00:00:00+00:00"
+    )
+    assert document_service.last_list_query.created_before.isoformat() == (
+        "2026-08-01T00:00:00+00:00"
+    )
     assert retrieval_service.last_query is None

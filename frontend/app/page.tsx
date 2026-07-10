@@ -48,6 +48,7 @@ type ModuleLabel =
   | "Daily Briefing"
   | "Habits"
   | "Emails"
+  | "Documents"
   | "Tasks"
   | "Reminders"
   | "Birthdays"
@@ -290,10 +291,24 @@ type ChatApiResponse = {
 
 type DocumentRead = {
   id: number;
+  user_id: number;
   title: string;
+  document_type: string;
+  owner_name?: string | null;
   file_name: string;
   file_path: string;
   mime_type: string;
+  file_size: number;
+  storage_provider: string;
+  sensitivity: string;
+  processing_status: string;
+  extraction_error?: string | null;
+  summary?: string | null;
+  keywords: string[];
+  status: "active" | "archived" | string;
+  created_at: string;
+  updated_at: string;
+  archived_at?: string | null;
 };
 
 type ChatReturnedDocument = {
@@ -325,6 +340,7 @@ const modules: Array<{ label: ModuleLabel; icon: IconType }> = [
   { label: "Daily Briefing", icon: CalendarClock },
   { label: "Habits", icon: Flame },
   { label: "Emails", icon: Inbox },
+  { label: "Documents", icon: FileText },
   { label: "Tasks", icon: Target },
   { label: "Reminders", icon: Clock3 },
   { label: "Birthdays", icon: Cake },
@@ -392,6 +408,8 @@ export default function Home() {
                 <DailyBriefingWorkspace />
               ) : activeModule === "Habits" ? (
                 <HabitWorkspace />
+              ) : activeModule === "Documents" ? (
+                <DocumentVaultWorkspace />
               ) : activeModule === "Tasks" ? (
                 <TaskWorkspace />
               ) : activeModule === "Reminders" ? (
@@ -847,6 +865,28 @@ function humanizeSource(source: string) {
     .filter(Boolean)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
+}
+
+function humanizeLabel(value: string) {
+  return humanizeSource(value.toLowerCase());
+}
+
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return "0 B";
+  }
+
+  const units = ["B", "KB", "MB", "GB"];
+  let size = bytes;
+  let unitIndex = 0;
+
+  while (size >= 1024 && unitIndex < units.length - 1) {
+    size /= 1024;
+    unitIndex += 1;
+  }
+
+  const precision = unitIndex === 0 || size >= 10 ? 0 : 1;
+  return `${size.toFixed(precision)} ${units[unitIndex]}`;
 }
 
 function EmailWorkspace() {
@@ -3175,6 +3215,301 @@ function AdminUserCard({
 function AdminEmptyState({ text }: { text: string }) {
   return (
     <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-4 text-sm text-[var(--text-muted)]">
+      {text}
+    </div>
+  );
+}
+
+function DocumentVaultWorkspace() {
+  const [documents, setDocuments] = useState<DocumentRead[]>([]);
+  const [query, setQuery] = useState("");
+  const [documentType, setDocumentType] = useState("all");
+  const [statusFilter, setStatusFilter] = useState<"active" | "archived">(
+    "active"
+  );
+  const [loading, setLoading] = useState(true);
+  const [busyDocumentId, setBusyDocumentId] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadDocuments = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+
+    const params = new URLSearchParams({
+      limit: "100",
+      status: statusFilter
+    });
+
+    const cleanedQuery = query.trim();
+
+    if (cleanedQuery) {
+      params.set("query", cleanedQuery);
+    }
+
+    if (documentType !== "all") {
+      params.set("document_type", documentType);
+    }
+
+    try {
+      const nextDocuments = await apiGet<DocumentRead[]>(
+        `/documents?${params.toString()}`
+      );
+      setDocuments(nextDocuments);
+    } catch (caughtError) {
+      setError(errorMessage(caughtError, "documents"));
+    } finally {
+      setLoading(false);
+    }
+  }, [documentType, query, statusFilter]);
+
+  useEffect(() => {
+    void loadDocuments();
+  }, [loadDocuments]);
+
+  async function updateDocumentStatus(document: DocumentRead) {
+    const action = document.status === "archived" ? "restore" : "archive";
+
+    setBusyDocumentId(document.id);
+    setError(null);
+
+    try {
+      await apiPatch<DocumentRead>(`/documents/${document.id}`, {
+        action
+      });
+      await loadDocuments();
+    } catch (caughtError) {
+      setError(errorMessage(caughtError, "documents"));
+    } finally {
+      setBusyDocumentId(null);
+    }
+  }
+
+  const completedCount = documents.filter(
+    (document) => document.processing_status === "completed"
+  ).length;
+  const failedCount = documents.filter(
+    (document) => document.processing_status === "failed"
+  ).length;
+  const restrictedCount = documents.filter(
+    (document) => document.sensitivity === "restricted"
+  ).length;
+
+  return (
+    <section className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain py-5">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent)]">
+            Document Vault
+          </p>
+          <h1 className="mt-3 text-3xl font-semibold text-[var(--text-strong)] sm:text-4xl">
+            Every saved document, ready when asked.
+          </h1>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--text-muted)]">
+            Search uploaded files, open secure downloads, and keep archived
+            documents out of chat retrieval.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void loadDocuments()}
+          disabled={loading}
+          className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 text-sm font-medium text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {loading ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <RefreshCw className="h-4 w-4" />
+          )}
+          Refresh
+        </button>
+      </div>
+
+      {error ? (
+        <div className="mt-4 flex items-start gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-3 text-sm text-[var(--text-primary)]">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
+          <span>{error}</span>
+        </div>
+      ) : null}
+
+      <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {[
+          ["Visible docs", documents.length],
+          ["Indexed", completedCount],
+          ["Failed", failedCount],
+          ["Restricted", restrictedCount]
+        ].map(([label, value]) => (
+          <div
+            key={label}
+            className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl"
+          >
+            <p className="text-2xl font-semibold text-[var(--text-strong)]">
+              {loading ? "..." : value}
+            </p>
+            <p className="mt-2 text-sm text-[var(--text-muted)]">{label}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-5 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl">
+        <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_180px_160px_auto]">
+          <label className="relative block">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  void loadDocuments();
+                }
+              }}
+              placeholder="Search by title, owner, or keyword"
+              className="h-11 w-full rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] pl-10 pr-3 text-sm text-[var(--text-strong)] placeholder:text-[var(--text-muted)] focus:outline-none"
+            />
+          </label>
+
+          <select
+            value={documentType}
+            onChange={(event) => setDocumentType(event.target.value)}
+            className="h-11 rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] px-3 text-sm text-[var(--text-strong)] focus:outline-none"
+          >
+            <option value="all">All types</option>
+            <option value="identity">Identity</option>
+            <option value="income_certificate">Income certificate</option>
+            <option value="certificate">Certificate</option>
+            <option value="resume">Resume</option>
+            <option value="bill">Bill</option>
+            <option value="medical">Medical</option>
+            <option value="education">Education</option>
+            <option value="legal">Legal</option>
+            <option value="other">Other</option>
+          </select>
+
+          <select
+            value={statusFilter}
+            onChange={(event) =>
+              setStatusFilter(event.target.value as "active" | "archived")
+            }
+            className="h-11 rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] px-3 text-sm text-[var(--text-strong)] focus:outline-none"
+          >
+            <option value="active">Active</option>
+            <option value="archived">Archived</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={() => void loadDocuments()}
+            disabled={loading}
+            className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-[var(--active-bg)] px-4 text-sm font-semibold text-[var(--active-text)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Search className="h-4 w-4" />
+            Search
+          </button>
+        </div>
+      </div>
+
+      <div className="mt-5 grid gap-4 pb-6 xl:grid-cols-2">
+        {loading ? (
+          <DocumentVaultEmptyState text="Loading your document vault..." />
+        ) : documents.length === 0 ? (
+          <DocumentVaultEmptyState text="No documents match this view yet." />
+        ) : (
+          documents.map((document) => (
+            <DocumentVaultCard
+              key={document.id}
+              document={document}
+              busy={busyDocumentId === document.id}
+              onToggleStatus={() => void updateDocumentStatus(document)}
+            />
+          ))
+        )}
+      </div>
+    </section>
+  );
+}
+
+function DocumentVaultCard({
+  document,
+  busy,
+  onToggleStatus
+}: {
+  document: DocumentRead;
+  busy: boolean;
+  onToggleStatus: () => void;
+}) {
+  const downloadUrl = `${API_BASE_URL}/documents/${document.id}/download`;
+  const fileKind = documentFileKind({
+    id: document.id,
+    title: document.title,
+    fileName: document.file_name,
+    filePath: document.file_path,
+    mimeType: document.mime_type,
+    sources: []
+  });
+
+  return (
+    <article className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-3 shadow-surface backdrop-blur-xl">
+      <div className="flex items-center gap-3">
+        <div className="grid h-11 w-11 shrink-0 place-items-center rounded-lg bg-[var(--active-bg)] text-[var(--active-text)]">
+          <FileText className="h-4 w-4" />
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-2">
+            <h2 className="truncate text-sm font-semibold text-[var(--text-strong)]">
+              {document.title}
+            </h2>
+            <span className="shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--accent)]">
+              {fileKind}
+            </span>
+          </div>
+          <p className="mt-0.5 truncate text-xs text-[var(--text-muted)]">
+            {humanizeLabel(document.document_type)}
+            {document.owner_name ? ` · ${document.owner_name}` : ""}
+          </p>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          {document.status === "active" ? (
+            <a
+              href={downloadUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-[var(--active-bg)] px-3 text-sm font-semibold text-[var(--active-text)] transition hover:opacity-90"
+            >
+              <ExternalLink className="h-4 w-4" />
+              Open
+            </a>
+          ) : null}
+          <button
+            type="button"
+            onClick={onToggleStatus}
+            disabled={busy}
+            className="inline-flex h-9 items-center justify-center rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] px-3 text-sm font-medium text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {busy ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : document.status === "archived" ? (
+              "Restore"
+            ) : (
+              "Archive"
+            )}
+          </button>
+        </div>
+      </div>
+
+      {document.extraction_error ? (
+        <p className="mt-3 rounded-lg bg-[var(--surface)] px-3 py-2 text-xs text-[var(--text-muted)]">
+          {document.extraction_error}
+        </p>
+      ) : null}
+    </article>
+  );
+}
+
+function DocumentVaultEmptyState({ text }: { text: string }) {
+  return (
+    <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 text-sm text-[var(--text-muted)] shadow-surface backdrop-blur-xl xl:col-span-2">
       {text}
     </div>
   );

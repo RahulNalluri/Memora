@@ -15,9 +15,17 @@ from backend.app.services.document import (
     DuplicateDocumentError,
     InvalidDocumentDataError,
 )
+from backend.app.services.document_classification import (
+    DocumentTypeDetectionResult,
+    DocumentTypeDetectionService,
+)
 from backend.app.services.document_extraction import (
     DocumentExtractionError,
     DocumentExtractionService,
+    DocumentExtractionResult,
+    EmptyDocumentExtractionError,
+    OCRDependencyMissingError,
+    OCRRequiredDocumentError,
 )
 from backend.app.services.document_indexing import (
     DocumentChunkingConfig,
@@ -67,6 +75,7 @@ class DocumentIngestionConfig:
     )
     index_immediately: bool = True
     store_absolute_path: bool = True
+    allow_metadata_only_fallback: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +95,7 @@ class DocumentIngestionService:
         *,
         db: Session,
         document_service: DocumentService | None = None,
+        document_type_detection_service: DocumentTypeDetectionService | None = None,
         extraction_service: DocumentExtractionService | None = None,
         keyword_service: DocumentKeywordService | None = None,
         indexing_service: DocumentIndexingService | None = None,
@@ -95,6 +105,9 @@ class DocumentIngestionService:
         self.settings = get_settings()
         self.config = config or DocumentIngestionConfig()
         self.document_service = document_service or DocumentService(db=db)
+        self.document_type_detection_service = (
+            document_type_detection_service or DocumentTypeDetectionService()
+        )
         self.extraction_service = extraction_service or DocumentExtractionService()
         self.keyword_service = keyword_service or DocumentKeywordService()
         self.indexing_service = indexing_service or DocumentIndexingService(
@@ -134,27 +147,59 @@ class DocumentIngestionService:
             mime_type=mime_type,
         )
 
+        resolved_title = " ".join((title or resolved_path.stem).split())
+
         try:
             extraction = self.extraction_service.extract_file(resolved_path)
+        except (
+            EmptyDocumentExtractionError,
+            OCRDependencyMissingError,
+            OCRRequiredDocumentError,
+        ) as error:
+            if not self.config.allow_metadata_only_fallback:
+                raise
+
+            extraction = self._metadata_only_extraction_result(
+                title=resolved_title,
+                file_name=resolved_path.name,
+                document_type=document_type,
+                owner_name=owner_name,
+                reason=str(error),
+            )
         except DocumentExtractionError:
             raise
         except Exception as error:
             raise DocumentIngestionError("Document extraction failed.") from error
 
-        resolved_title = " ".join((title or resolved_path.stem).split())
         checksum = self._sha256_file(resolved_path)
 
-        keyword_result = self.keyword_service.extract_keywords(
+        preliminary_keyword_result = self.keyword_service.extract_keywords(
             title=resolved_title,
             file_name=resolved_path.name,
             document_type=document_type,
             owner_name=owner_name,
             extracted_text=extraction.extracted_text,
         )
+        type_detection_result = self._resolve_document_type(
+            supplied_document_type=document_type,
+            title=resolved_title,
+            file_name=resolved_path.name,
+            extracted_text=extraction.extracted_text,
+            keywords=preliminary_keyword_result.keywords,
+        )
+        resolved_document_type = type_detection_result.document_type
+
+        keyword_result = self.keyword_service.extract_keywords(
+            title=resolved_title,
+            file_name=resolved_path.name,
+            document_type=resolved_document_type,
+            owner_name=owner_name,
+            extracted_text=extraction.extracted_text,
+        )
 
         document = self._create_or_reuse_document(
             title=resolved_title,
-            document_type=document_type,
+            document_type=resolved_document_type,
             owner_name=owner_name,
             file_path=resolved_path,
             mime_type=mime_type,
@@ -166,6 +211,11 @@ class DocumentIngestionService:
             keyword_metadata={
                 "phrase_keywords": keyword_result.phrase_keywords,
                 "extracted_identifiers": keyword_result.extracted_identifiers,
+                "document_type_detection": {
+                    "document_type": type_detection_result.document_type,
+                    "confidence": type_detection_result.confidence,
+                    "reason": type_detection_result.reason,
+                },
             },
             extra_metadata=extra_metadata or {},
             user_id=resolved_user_id,
@@ -343,6 +393,68 @@ class DocumentIngestionService:
             raise
         except Exception:
             self.db.rollback()
+
+    def _metadata_only_extraction_result(
+        self,
+        *,
+        title: str,
+        file_name: str,
+        document_type: str,
+        owner_name: str | None,
+        reason: str,
+    ) -> DocumentExtractionResult:
+        owner_text = f" {owner_name}" if owner_name else ""
+        extracted_text = " ".join(
+            [
+                title,
+                file_name,
+                document_type.replace("_", " "),
+                owner_text,
+                "metadata only document fallback",
+            ]
+        )
+
+        return DocumentExtractionResult(
+            extracted_text=" ".join(extracted_text.split()),
+            page_count=None,
+            pages=None,
+            metadata={
+                "extractor": "metadata_only_fallback",
+                "ocr_used": False,
+                "supports_page_metadata": False,
+                "extraction_fallback": True,
+                "fallback_reason": reason[:1000],
+                "note": (
+                    "No readable text was extracted, so Memora indexed "
+                    "document metadata only."
+                ),
+            },
+        )
+
+    def _resolve_document_type(
+        self,
+        *,
+        supplied_document_type: str,
+        title: str,
+        file_name: str,
+        extracted_text: str,
+        keywords: list[str],
+    ):
+        normalized_type = supplied_document_type.strip().lower()
+
+        if normalized_type and normalized_type != "other":
+            return DocumentTypeDetectionResult(
+                document_type=normalized_type,
+                confidence=1.0,
+                reason="document type was supplied explicitly",
+            )
+
+        return self.document_type_detection_service.detect_document_type(
+            title=title,
+            file_name=file_name,
+            extracted_text=extracted_text,
+            keywords=keywords,
+        )
 
     def _resolve_local_file_path(self, file_path: str | Path) -> Path:
         resolved_path = Path(file_path).expanduser().resolve()
