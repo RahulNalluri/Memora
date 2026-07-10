@@ -76,7 +76,7 @@ class DocumentRetrievalConfig:
             "cv": {"resume"},
             "resume": {"cv"},
             "income": {"salary", "earnings"},
-            "certificate": {"proof", "document"},
+            "certificate": set(),
             "medical": {"health", "report"},
             "bill": {"invoice", "receipt"},
             "passport": {"identity"},
@@ -166,6 +166,7 @@ class DocumentRetrievalService:
         filtered_results = self._filter_results_for_inferred_type(
             results=list(results_by_document_id.values()),
             inferred_document_type=inferred_document_type,
+            query=cleaned_query,
         )
 
         results = sorted(
@@ -258,6 +259,14 @@ class DocumentRetrievalService:
         normalized_query = self._normalize_text(query)
 
         for document in rows:
+            matched_terms = self._matched_document_terms(
+                document=document,
+                terms=terms,
+            )
+
+            if not matched_terms:
+                continue
+
             score = (
                 self.scoring_config.metadata_score
                 + self._sensitivity_boost(document)
@@ -279,7 +288,7 @@ class DocumentRetrievalService:
                 document=document,
                 score=score,
                 source="metadata",
-                matched_terms=terms,
+                matched_terms=matched_terms,
                 results_by_document_id=results_by_document_id,
             )
 
@@ -337,6 +346,15 @@ class DocumentRetrievalService:
         )
 
         for chunk, document in rows:
+            matched_terms = [
+                term
+                for term in terms
+                if term in self._normalize_text(chunk.chunk_text)
+            ]
+
+            if not matched_terms:
+                continue
+
             score = self.scoring_config.chunk_keyword_score
 
             if (
@@ -349,7 +367,7 @@ class DocumentRetrievalService:
                 document=document,
                 score=score,
                 source="chunk_keyword",
-                matched_terms=terms,
+                matched_terms=matched_terms,
                 chunk=chunk,
                 results_by_document_id=results_by_document_id,
             )
@@ -536,7 +554,7 @@ class DocumentRetrievalService:
             variants.update({"cv"})
 
         if value == "certificate":
-            variants.update({"cert", "proof"})
+            variants.update({"cert"})
 
         return variants
 
@@ -573,8 +591,22 @@ class DocumentRetrievalService:
             ),
             ("medical", {"medical", "health", "report"}),
             ("bill", {"bill", "invoice", "receipt"}),
-            ("certificate", {"certificate", "proof"}),
-            ("education", {"marksheet", "degree", "education", "academic"}),
+            (
+                "education",
+                {
+                    "academic",
+                    "campus",
+                    "college",
+                    "degree",
+                    "education",
+                    "hackathon",
+                    "institute",
+                    "marksheet",
+                    "student",
+                    "university",
+                },
+            ),
+            ("certificate", {"certificate", "cert"}),
             ("legal", {"legal", "agreement", "contract"}),
         )
 
@@ -593,9 +625,19 @@ class DocumentRetrievalService:
         *,
         results: list[DocumentRetrievalResult],
         inferred_document_type: str | None,
+        query: str,
     ) -> list[DocumentRetrievalResult]:
         if inferred_document_type is None:
             return results
+
+        distinctive_lexical_results = [
+            result
+            for result in results
+            if self._result_matches_distinctive_query_terms(
+                result=result,
+                query=query,
+            )
+        ]
 
         matching_type_results = [
             result
@@ -604,26 +646,86 @@ class DocumentRetrievalService:
         ]
 
         if not matching_type_results:
-            return results
-
-        filtered_results: list[DocumentRetrievalResult] = []
-
-        for result in results:
-            if result.document.document_type == inferred_document_type:
-                filtered_results.append(result)
-                continue
-
-            non_vector_sources = [
-                source for source in result.sources if source != "vector"
+            return distinctive_lexical_results or [
+                result
+                for result in results
+                if any(source != "vector" for source in result.sources)
             ]
 
-            if not non_vector_sources:
-                continue
+        merged_results: dict[int, DocumentRetrievalResult] = {
+            result.document.id: result for result in matching_type_results
+        }
 
-            if {"metadata", "keyword"}.intersection(non_vector_sources):
-                filtered_results.append(result)
+        for result in distinctive_lexical_results:
+            merged_results.setdefault(result.document.id, result)
 
-        return filtered_results
+        return list(merged_results.values())
+
+    def _matched_document_terms(
+        self,
+        *,
+        document: Document,
+        terms: list[str],
+    ) -> list[str]:
+        searchable_text = self._normalize_text(
+            " ".join(
+                [
+                    document.normalized_title or "",
+                    document.normalized_owner_name or "",
+                    document.file_name or "",
+                    document.summary or "",
+                    document.document_type or "",
+                ]
+            )
+        )
+
+        return [term for term in terms if term in searchable_text]
+
+    def _result_matches_distinctive_query_terms(
+        self,
+        *,
+        result: DocumentRetrievalResult,
+        query: str,
+    ) -> bool:
+        distinctive_terms = self._distinctive_query_terms(query)
+
+        if not distinctive_terms:
+            return False
+
+        lexical_sources = {"metadata", "keyword", "chunk_keyword"}
+
+        if not any(source in lexical_sources for source in result.sources):
+            return False
+
+        matched_terms = {term.lower() for term in result.matched_terms}
+
+        return any(term in matched_terms for term in distinctive_terms)
+
+    def _distinctive_query_terms(self, query: str) -> set[str]:
+        generic_document_terms = {
+            "academic",
+            "bill",
+            "card",
+            "certificate",
+            "cert",
+            "cv",
+            "document",
+            "education",
+            "file",
+            "identity",
+            "income",
+            "medical",
+            "pdf",
+            "proof",
+            "report",
+            "resume",
+        }
+
+        return {
+            term
+            for term in self._query_terms(query)
+            if len(term) >= 2 and term not in generic_document_terms
+        }
 
     def _preview(self, value: str) -> str:
         cleaned = " ".join(value.split())

@@ -699,6 +699,20 @@ class ChatService:
         if discovery.primary_intent != "document_question":
             return None
 
+        if self.document_service is not None:
+            document = self.document_service.find_best_match(
+                query=user_message,
+                user_id=user_id,
+            )
+
+            if document is not None:
+                return DocumentRetrievalResult(
+                    document=document,
+                    score=1.0,
+                    sources=["metadata"],
+                    matched_terms=[user_message],
+                )
+
         if self.document_retrieval_service is not None:
             return self.document_retrieval_service.find_best_match(
                 query=user_message,

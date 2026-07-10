@@ -1311,10 +1311,18 @@ class FakeDocument:
 class FakeDocumentService:
     def __init__(self) -> None:
         self.last_kwargs = None
+        self.last_query = None
+        self.last_user_id = None
+        self.match = None
 
     def create_document(self, **kwargs):
         self.last_kwargs = kwargs
         return FakeDocument(document_id=90)
+
+    def find_best_match(self, *, query, user_id, **_kwargs):
+        self.last_query = query
+        self.last_user_id = user_id
+        return self.match
 
 
 class FakeDocumentIndexingService:
@@ -1516,3 +1524,41 @@ def test_chat_service_returns_document_for_document_question() -> None:
         ]
     )
     assert assistant_metadata["returned_document_id"] == 90
+
+
+def test_chat_service_uses_fast_document_match_before_vector_retrieval() -> None:
+    current_datetime = datetime(2026, 7, 5, 10, 0, 0)
+    conversation_service = FakeConversationService()
+    document_service = FakeDocumentService()
+    document_service.match = FakeDocument(document_id=91)
+    retrieval_service = FakeDocumentRetrievalService()
+
+    service = ChatService(
+        conversation_service=conversation_service,
+        discovery_service=FakeDiscoveryService(
+            discovery=make_document_question_discovery()
+        ),
+        memory_extraction_service=FakeMemoryExtractionService(),
+        memory_service=FakeMemoryService(),
+        retrieval_service=FakeRetrievalService(),
+        context_builder=FakeContextBuilder(),
+        response_generation_service=(
+            FailingResponseGenerationService()
+        ),
+        document_service=document_service,
+        document_retrieval_service=retrieval_service,
+    )
+
+    response = service.handle_message(
+        request=ChatRequest(
+            message="Send me my Tata Crucible certificate.",
+            user_id=1,
+        ),
+        current_datetime=current_datetime,
+    )
+
+    assert response.returned_document_id == 91
+    assert response.returned_document_sources == ["metadata"]
+    assert document_service.last_query == "Send me my Tata Crucible certificate."
+    assert document_service.last_user_id == 1
+    assert retrieval_service.last_query is None

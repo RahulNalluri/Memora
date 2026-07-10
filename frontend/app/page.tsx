@@ -317,6 +317,7 @@ const API_BASE_URL =
 
 const DEFAULT_TIMEZONE = "Asia/Kolkata";
 const API_REQUEST_TIMEOUT_MS = 30000;
+const DOCUMENT_UPLOAD_TIMEOUT_MS = 180000;
 
 const modules: Array<{ label: ModuleLabel; icon: IconType }> = [
   { label: "Chat", icon: Sparkles },
@@ -542,6 +543,21 @@ function ChatHome({
   setSending: Dispatch<SetStateAction<boolean>>;
   setUploading: Dispatch<SetStateAction<boolean>>;
 }) {
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const scrollContainer = chatScrollRef.current;
+
+    if (!scrollContainer) {
+      return;
+    }
+
+    scrollContainer.scrollTo({
+      top: scrollContainer.scrollHeight,
+      behavior: "smooth"
+    });
+  }, [messages.length, sending, uploading]);
+
   async function sendMessage(message: string) {
     const cleanedMessage = message.trim();
 
@@ -638,10 +654,11 @@ function ChatHome({
     <>
       <section className="flex h-full min-h-0 flex-1 flex-col items-center text-center">
         <div
+          ref={chatScrollRef}
           className={`flex min-h-0 w-full flex-1 flex-col overflow-y-auto overscroll-contain py-8 sm:py-10 ${
             messages.length === 0
               ? "items-center justify-center"
-              : "items-center justify-end"
+              : "items-center justify-start"
           }`}
         >
           {messages.length === 0 ? (
@@ -662,7 +679,7 @@ function ChatHome({
               </p>
             </>
           ) : (
-            <div className="flex min-h-full w-full max-w-3xl flex-col justify-end space-y-3 text-left">
+            <div className="flex w-full max-w-3xl flex-col space-y-3 text-left">
               {messages.map((message) => (
                 <div
                   key={message.id}
@@ -786,10 +803,6 @@ function ChatDocumentCard({ document }: { document: ChatReturnedDocument }) {
             {fileKind}
           </span>
         </div>
-
-        <p className="mt-1 truncate text-xs text-[var(--text-muted)]">
-          {document.fileName}
-        </p>
       </div>
 
       <a
@@ -3383,7 +3396,7 @@ async function apiForm<T = unknown>(
       Accept: "application/json"
     },
     body
-  });
+  }, DOCUMENT_UPLOAD_TIMEOUT_MS);
 
   return parseApiResponse<T>(response);
 }
@@ -3420,11 +3433,15 @@ async function apiPatch<T = unknown>(
   return parseApiResponse<T>(response);
 }
 
-async function apiFetch(path: string, init: RequestInit): Promise<Response> {
+async function apiFetch(
+  path: string,
+  init: RequestInit,
+  timeoutMs: number = API_REQUEST_TIMEOUT_MS,
+): Promise<Response> {
   const controller = new AbortController();
   const timeoutId = window.setTimeout(
     () => controller.abort(),
-    API_REQUEST_TIMEOUT_MS,
+    timeoutMs,
   );
 
   try {

@@ -383,3 +383,69 @@ def test_document_retrieval_suppresses_wrong_type_vector_matches() -> None:
 
     assert [result.document.id for result in results] == [resume_document.id]
     assert "vector" in results[0].sources
+
+
+def test_document_retrieval_prefers_lexical_match_over_wrong_vector_type() -> None:
+    db = create_session()
+    create_user(db)
+    certificate_document, _certificate_chunk = create_document_with_chunk(
+        db,
+        title="KLH Hackathon",
+        document_type="other",
+        sensitivity="medium",
+        chunk_text="KLH Hackathon participation document.",
+        checksum="klh-hackathon",
+    )
+    _aadhaar_document, aadhaar_chunk = create_document_with_chunk(
+        db,
+        title="Rahul Aadhaar",
+        document_type="identity",
+        sensitivity="restricted",
+        chunk_text="Rahul Aadhaar identity proof issued by UIDAI.",
+        checksum="aadhaar-wrong-vector",
+    )
+    service = DocumentRetrievalService(
+        db=db,
+        embedding_service=FakeEmbeddingService(),
+        vector_store_service=FakeVectorStoreService(
+            chunk_ids=[aadhaar_chunk.id]
+        ),
+    )
+
+    results = service.search_hybrid(
+        query="send me my KL University certificate",
+        user_id=1,
+        limit=5,
+    )
+
+    assert results
+    assert results[0].document.id == certificate_document.id
+    assert all(result.document.id != _aadhaar_document.id for result in results)
+
+
+def test_document_retrieval_returns_empty_for_missing_specific_type() -> None:
+    db = create_session()
+    create_user(db)
+    _certificate_document, certificate_chunk = create_document_with_chunk(
+        db,
+        title="Qualcomm AI Upskilling Certificate",
+        document_type="certificate",
+        sensitivity="medium",
+        chunk_text="Qualcomm AI upskilling certificate for Rahul.",
+        checksum="qualcomm-certificate-vector-noise",
+    )
+    service = DocumentRetrievalService(
+        db=db,
+        embedding_service=FakeEmbeddingService(),
+        vector_store_service=FakeVectorStoreService(
+            chunk_ids=[certificate_chunk.id]
+        ),
+    )
+
+    results = service.search_hybrid(
+        query="send me my aadhaar",
+        user_id=1,
+        limit=5,
+    )
+
+    assert results == []
