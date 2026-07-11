@@ -9,6 +9,7 @@ from fastapi import (
 )
 from sqlalchemy.orm import Session
 
+from backend.app.api.dependencies import get_current_user_id
 from backend.app.db.session import get_db
 from backend.app.schemas.birthday import (
     BirthdayAction,
@@ -50,7 +51,7 @@ def list_birthdays(
         ge=1,
         le=100,
     ),
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> list[BirthdayRead]:
     service = BirthdayService(db=db)
@@ -77,7 +78,7 @@ def list_birthdays(
 )
 def create_birthday(
     request: BirthdayCreateRequest,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> BirthdayRead:
     service = BirthdayService(db=db)
@@ -137,7 +138,7 @@ def list_upcoming_birthdays(
         ge=1,
         le=100,
     ),
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> list[BirthdayUpcomingRead]:
     service = BirthdayService(db=db)
@@ -163,7 +164,7 @@ def list_upcoming_birthdays(
 )
 def get_birthday(
     birthday_id: int,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> BirthdayRead:
     service = BirthdayService(db=db)
@@ -188,7 +189,7 @@ def get_birthday(
 def edit_birthday(
     birthday_id: int,
     request: BirthdayEditRequest,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> BirthdayRead:
     service = BirthdayService(db=db)
@@ -223,7 +224,7 @@ def edit_birthday(
 def update_birthday_state(
     birthday_id: int,
     request: BirthdayUpdateRequest,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> BirthdayRead:
     service = BirthdayService(db=db)

@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from backend.app.api.dependencies import get_current_user_id
 from backend.app.db.session import get_db
 from backend.app.schemas.email import (
     EmailAccountAction,
@@ -190,7 +191,7 @@ def _build_email_sync_response(result) -> EmailSyncResponse:
 )
 def connect_gmail_account(
     login_hint: str | None = None,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> GmailOAuthConnectResponse:
     oauth_service = GmailOAuthService(db=db)
@@ -274,7 +275,7 @@ def gmail_oauth_callback(
 def disconnect_gmail_account(
     email_account_id: int,
     request: GmailOAuthDisconnectRequest | None = None,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> GmailOAuthDisconnectResponse:
     disconnect_request = request or GmailOAuthDisconnectRequest()
@@ -328,7 +329,7 @@ def list_email_accounts(
     status_filter: str | None = Query(default=None, alias="status"),
     include_archived: bool = False,
     limit: int = Query(default=50, ge=1, le=100),
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> list[EmailAccountRead]:
     email_service = EmailService(db=db)
@@ -357,7 +358,7 @@ def list_email_accounts(
 )
 def create_email_account(
     request: EmailAccountCreateRequest,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> EmailAccountRead:
     email_service = EmailService(db=db)
@@ -389,7 +390,7 @@ def create_email_account(
 def update_email_account(
     email_account_id: int,
     request: EmailAccountUpdateRequest,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> EmailAccountRead:
     email_service = EmailService(db=db)
@@ -459,7 +460,7 @@ def update_email_account(
 def sync_email_account(
     email_account_id: int,
     request: EmailSyncRequest | None = None,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> EmailSyncResponse:
     sync_request = request or EmailSyncRequest()
@@ -523,7 +524,7 @@ def get_email_stats(
     today_start: datetime | None = None,
     today_end: datetime | None = None,
     high_priority_min_score: int = Query(default=7, ge=0, le=10),
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> EmailStatsRead:
     email_service = EmailService(db=db)
@@ -556,7 +557,7 @@ def list_email_messages(
     received_before: datetime | None = None,
     include_archived: bool = False,
     limit: int = Query(default=50, ge=1, le=100),
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> list[EmailMessageRead]:
     email_service = EmailService(db=db)
@@ -602,7 +603,7 @@ def search_email_messages(
     received_before: datetime | None = None,
     include_archived: bool = False,
     limit: int = Query(default=10, ge=1, le=50),
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> list[EmailMessageRead]:
     email_service = EmailService(db=db)
@@ -641,7 +642,7 @@ def list_daily_briefing_email_messages(
     received_after: datetime | None = None,
     received_before: datetime | None = None,
     limit: int = Query(default=10, ge=1, le=50),
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> list[EmailMessageRead]:
     email_service = EmailService(db=db)
@@ -667,7 +668,7 @@ def list_email_thread_messages(
     thread_id: str,
     email_account_id: int | None = Query(default=None, gt=0),
     include_archived: bool = False,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> list[EmailMessageRead]:
     email_service = EmailService(db=db)
@@ -700,7 +701,7 @@ def list_email_thread_messages(
 )
 def create_email_message(
     request: EmailMessageCreateRequest,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> EmailMessageRead:
     email_service = EmailService(db=db)
@@ -757,7 +758,7 @@ def create_email_message(
 @router.put("/messages", response_model=EmailMessageRead)
 def upsert_email_message(
     request: EmailMessageCreateRequest,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> EmailMessageRead:
     email_service = EmailService(db=db)
@@ -810,7 +811,7 @@ def upsert_email_message(
 def update_email_message(
     email_message_id: int,
     request: EmailMessageUpdateRequest,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> EmailMessageRead:
     email_service = EmailService(db=db)

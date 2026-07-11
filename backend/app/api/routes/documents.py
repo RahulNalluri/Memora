@@ -20,6 +20,7 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
+from backend.app.api.dependencies import get_current_user_id
 from backend.app.db.session import get_db
 from backend.app.schemas.document import (
     DocumentCreateRequest,
@@ -103,7 +104,7 @@ def list_documents(
     expires_before: datetime | None = None,
     expires_after: datetime | None = None,
     limit: int = Query(default=20, ge=1, le=100),
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> list[DocumentRead]:
     document_service = DocumentService(db=db)
@@ -139,7 +140,7 @@ def find_best_matching_document(
     query: str = Query(min_length=1, max_length=500),
     owner_name: str | None = Query(default=None, max_length=255),
     document_type: DocumentType | None = None,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> DocumentRead:
     cleaned_query = " ".join(query.split())
@@ -170,7 +171,7 @@ def find_best_matching_document(
 @router.get("/expiring", response_model=list[DocumentRead])
 def list_expiring_documents(
     within_days: int = Query(default=30, ge=0, le=365),
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> list[DocumentRead]:
     document_service = DocumentService(db=db)
@@ -194,7 +195,7 @@ def list_expiring_documents(
 )
 def create_document(
     request: DocumentCreateRequest,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> DocumentRead:
     document_service = DocumentService(db=db)
@@ -261,7 +262,7 @@ def upload_document(
     document_type: DocumentType = Form(default=DocumentType.OTHER),
     owner_name: str | None = Form(default=None, max_length=255),
     sensitivity: DocumentSensitivity = Form(default=DocumentSensitivity.MEDIUM),
-    user_id: int = Form(default=1),
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> DocumentRead:
     if not file.filename:
@@ -325,7 +326,7 @@ def upload_document(
 @router.get("/{document_id}", response_model=DocumentRead)
 def get_document(
     document_id: int,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> DocumentRead:
     document_service = DocumentService(db=db)
@@ -346,7 +347,7 @@ def get_document(
 @router.get("/{document_id}/download")
 def download_document(
     document_id: int,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> FileResponse:
     document_service = DocumentService(db=db)
@@ -385,7 +386,7 @@ def download_document(
 @router.get("/{document_id}/versions", response_model=list[DocumentRead])
 def list_document_versions(
     document_id: int,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> list[DocumentRead]:
     document_service = DocumentService(db=db)
@@ -406,7 +407,7 @@ def list_document_versions(
 def update_document(
     document_id: int,
     request: DocumentUpdateRequest,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> DocumentRead:
     document_service = DocumentService(db=db)

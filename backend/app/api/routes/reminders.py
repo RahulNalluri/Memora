@@ -3,6 +3,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from backend.app.api.dependencies import get_current_user_id
 from backend.app.db.session import get_db
 from backend.app.schemas.reminder import (
     ReminderAction,
@@ -33,7 +34,7 @@ def list_reminders(
     due_after: datetime | None = None,
     include_archived: bool = False,
     limit: int = Query(default=50, ge=1, le=100),
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> list[ReminderRead]:
     reminder_service = ReminderService(db=db)
@@ -66,7 +67,7 @@ def list_reminders(
 )
 def create_reminder(
     request: ReminderCreateRequest,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> ReminderRead:
     reminder_service = ReminderService(db=db)
@@ -102,7 +103,7 @@ def create_reminder(
 def update_reminder(
     reminder_id: int,
     request: ReminderUpdateRequest,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> ReminderRead:
     reminder_service = ReminderService(db=db)

@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from backend.app.api.dependencies import get_current_user_id
 from backend.app.db.session import get_db
 from backend.app.schemas.daily_briefing import (
     DailyBriefingGenerateRequest,
@@ -43,7 +44,7 @@ def list_daily_briefings(
         ge=1,
         le=100,
     ),
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> list[DailyBriefingRead]:
     service = DailyBriefingService(db=db)
@@ -70,7 +71,7 @@ def get_today_daily_briefing(
     briefing_date: date | None = None,
     timezone: str = "Asia/Kolkata",
     generate_if_missing: bool = False,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> DailyBriefingRead:
     resolved_date = briefing_date or _today_in_timezone(timezone)
@@ -117,7 +118,7 @@ def get_today_daily_briefing(
 )
 def generate_daily_briefing(
     request: DailyBriefingGenerateRequest,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> DailyBriefingRunResponse:
     resolved_date = request.briefing_date or _today_in_timezone(
@@ -157,7 +158,7 @@ def generate_daily_briefing(
 def get_daily_briefing(
     briefing_id: int,
     include_archived: bool = False,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> DailyBriefingRead:
     service = DailyBriefingService(db=db)
@@ -183,7 +184,7 @@ def get_daily_briefing(
 )
 def archive_daily_briefing(
     briefing_id: int,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> DailyBriefingRead:
     service = DailyBriefingService(db=db)

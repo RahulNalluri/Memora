@@ -5,6 +5,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from backend.app.api.dependencies import get_current_user_id
 from backend.app.db.session import get_db
 from backend.app.schemas.habit import (
     HabitAction,
@@ -64,7 +65,7 @@ def list_habits(
     schedule_mode: str | None = None,
     include_archived: bool = False,
     limit: int = Query(default=50, ge=1, le=100),
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> list[HabitRead]:
     service = HabitService(db=db)
@@ -96,7 +97,7 @@ def list_habits(
 )
 def create_habit(
     request: HabitCreateRequest,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> HabitRead:
     service = HabitService(db=db)
@@ -138,7 +139,7 @@ def create_habit(
 )
 def get_habit_dashboard(
     as_of_date: date = Query(...),
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> HabitDashboardRead:
     service = HabitDashboardService(db=db)
@@ -162,7 +163,7 @@ def get_habit_dashboard(
 def get_habit_progress(
     habit_id: int,
     as_of_date: date | None = None,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> HabitProgressRead:
     service = HabitProgressService(db=db)
@@ -195,7 +196,7 @@ def get_habit_progress(
 def refresh_habit_progress(
     habit_id: int,
     as_of_date: date | None = None,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> HabitProgressRead:
     service = HabitProgressService(db=db)
@@ -228,7 +229,7 @@ def refresh_habit_progress(
 def get_or_create_completion(
     habit_id: int,
     request: HabitCompletionCreateRequest,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> HabitCompletionRead:
     service = HabitCompletionService(db=db)
@@ -273,7 +274,7 @@ def list_habit_completions(
     period_after: date | None = None,
     period_before: date | None = None,
     limit: int = Query(default=50, ge=1, le=100),
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> list[HabitCompletionRead]:
     service = HabitCompletionService(db=db)
@@ -310,7 +311,7 @@ def update_habit_completion(
     habit_id: int,
     completion_id: int,
     request: HabitCompletionUpdateRequest,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> HabitCompletionRead:
     service = HabitCompletionService(db=db)
@@ -356,7 +357,7 @@ def update_habit_completion(
 @router.get("/{habit_id}", response_model=HabitRead)
 def get_habit(
     habit_id: int,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> HabitRead:
     service = HabitService(db=db)
@@ -378,7 +379,7 @@ def get_habit(
 def update_habit(
     habit_id: int,
     request: HabitUpdateRequest,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> HabitRead:
     service = HabitService(db=db)

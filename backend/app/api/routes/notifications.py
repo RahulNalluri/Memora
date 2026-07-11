@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from backend.app.api.dependencies import get_current_user_id
 from backend.app.db.session import get_db
 from backend.app.schemas.notification import (
     NotificationAction,
@@ -34,7 +35,7 @@ def list_notifications(
     include_archived: bool = False,
     include_expired: bool = False,
     limit: int = Query(default=50, ge=1, le=100),
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> list[NotificationRead]:
     notification_service = NotificationService(db=db)
@@ -69,7 +70,7 @@ def list_notifications(
 )
 def create_notification(
     request: NotificationCreateRequest,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> NotificationRead:
     notification_service = NotificationService(db=db)
@@ -116,7 +117,7 @@ def create_notification(
 def update_notification(
     notification_id: int,
     request: NotificationUpdateRequest,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> NotificationRead:
     notification_service = NotificationService(db=db)

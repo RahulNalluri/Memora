@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.api.dependencies import (
     get_embedding_service,
+    get_current_user_id,
     get_vector_store_service,
 )
 from backend.app.db.session import get_db
@@ -22,7 +23,7 @@ router = APIRouter(prefix="/memories", tags=["memories"])
 def list_memories(
     memory_type: MemoryType | None = None,
     limit: int = Query(default=20, gt=0, le=100),
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> list[MemoryRead]:
     memory_service = MemoryService(db=db)
@@ -39,7 +40,7 @@ def search_memories(
     query: str = Query(min_length=1),
     memory_types: list[MemoryType] = Query(default_factory=list),
     limit: int = Query(default=5, gt=0, le=20),
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
     embedding_service: EmbeddingService = Depends(get_embedding_service),
     vector_store_service: VectorStoreService = Depends(get_vector_store_service),

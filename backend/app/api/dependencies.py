@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from fastapi import Depends
+from fastapi import Depends, Query
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
@@ -35,6 +35,19 @@ from backend.app.services.retrieval import RetrievalService
 from backend.app.services.task import TaskService
 from backend.app.services.vector_store import VectorStoreService
 from backend.app.services.watchlist import WatchlistService
+
+
+def get_current_user_id(
+    user_id: int | None = Query(default=None, ge=1),
+) -> int:
+    """Return the active Memora user for API requests.
+
+    Memora currently runs as a single-admin workspace. Keeping this behind a
+    dependency lets routes stay ready for JWT/session auth without changing
+    service-layer ownership rules.
+    """
+    settings = get_settings()
+    return user_id or settings.default_user_id
 
 
 @lru_cache

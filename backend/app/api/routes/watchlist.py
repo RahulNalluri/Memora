@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from backend.app.api.dependencies import get_current_user_id
 from backend.app.db.session import get_db
 from backend.app.schemas.watchlist import (
     WatchlistAction,
@@ -23,7 +24,7 @@ def list_watchlist_items(
     status_filter: str | None = Query(default=None, alias="status"),
     item_type: str | None = None,
     include_archived: bool = False,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> list[WatchlistItemRead]:
     watchlist_service = WatchlistService(db=db)
@@ -46,7 +47,7 @@ def list_watchlist_items(
 def update_watchlist_item(
     item_id: int,
     request: WatchlistUpdateRequest,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> WatchlistItemRead:
     watchlist_service = WatchlistService(db=db)

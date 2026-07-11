@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from backend.app.api.dependencies import get_current_user_id
 from backend.app.db.session import get_db
 from backend.app.schemas.task import TaskAction, TaskRead, TaskUpdateRequest
 from backend.app.services.task import (
@@ -17,7 +18,7 @@ router = APIRouter(prefix="/tasks", tags=["tasks"])
 def list_tasks(
     status_filter: str | None = Query(default=None, alias="status"),
     include_archived: bool = False,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> list[TaskRead]:
     task_service = TaskService(db=db)
@@ -39,7 +40,7 @@ def list_tasks(
 def update_task(
     task_id: int,
     request: TaskUpdateRequest,
-    user_id: int = 1,
+    user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> TaskRead:
     task_service = TaskService(db=db)
