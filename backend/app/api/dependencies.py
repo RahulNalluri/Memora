@@ -1,11 +1,19 @@
 from functools import lru_cache
 
-from fastapi import Depends, Query
+from fastapi import Depends, HTTPException, status
+from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
+from backend.app.core.security import InvalidAccessTokenError, JWTService
+from backend.app.db.models import User
 from backend.app.db.session import get_db
 from backend.app.services.birthday import BirthdayService
+from backend.app.services.auth import (
+    AuthenticatedUserNotFoundError,
+    AuthService,
+    InactiveUserError,
+)
 from backend.app.services.chat import ChatService
 from backend.app.services.context_builder import ContextBuilder
 from backend.app.services.conversation import ConversationService
@@ -37,17 +45,104 @@ from backend.app.services.vector_store import VectorStoreService
 from backend.app.services.watchlist import WatchlistService
 
 
-def get_current_user_id(
-    user_id: int | None = Query(default=None, ge=1),
-) -> int:
-    """Return the active Memora user for API requests.
+oauth2_bearer = OAuth2PasswordBearer(
+    tokenUrl="/auth/development-token",
+    auto_error=False,
+)
 
-    Memora currently runs as a single-admin workspace. Keeping this behind a
-    dependency lets routes stay ready for JWT/session auth without changing
-    service-layer ownership rules.
-    """
+
+def get_current_user(
+    token: str | None = Depends(oauth2_bearer),
+    db: Session = Depends(get_db),
+) -> User:
     settings = get_settings()
-    return user_id or settings.default_user_id
+    auth_service = AuthService(db=db, settings=settings)
+
+    try:
+        if token:
+            claims = JWTService(settings=settings).decode_access_token(token)
+            return auth_service.get_active_user(user_id=claims.user_id)
+
+        if settings.auth_required:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication is required.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        return auth_service.get_active_user(
+            user_id=settings.default_user_id
+        )
+    except InvalidAccessTokenError as error:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(error),
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from error
+    except AuthenticatedUserNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(error),
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from error
+    except InactiveUserError as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(error),
+        ) from error
+
+
+def get_current_user_id(
+    token: str | None = Depends(oauth2_bearer),
+    db: Session = Depends(get_db),
+) -> int:
+    settings = get_settings()
+
+    if not token:
+        if settings.auth_required:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication is required.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        return settings.default_user_id
+
+    try:
+        claims = JWTService(settings=settings).decode_access_token(token)
+        user = AuthService(
+            db=db,
+            settings=settings,
+        ).get_active_user(user_id=claims.user_id)
+    except InvalidAccessTokenError as error:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(error),
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from error
+    except AuthenticatedUserNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(error),
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from error
+    except InactiveUserError as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(error),
+        ) from error
+
+    return user.id
+
+
+def get_current_admin_user(
+    user: User = Depends(get_current_user),
+) -> User:
+    if user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Current user does not have admin access.",
+        )
+    return user
 
 
 @lru_cache

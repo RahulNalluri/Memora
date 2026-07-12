@@ -31,3 +31,19 @@ def test_settings_rejects_unknown_default_timezone() -> None:
             default_timezone="Invalid/Timezone",
             _env_file=None,
         )
+
+
+def test_settings_rejects_short_jwt_secret() -> None:
+    with pytest.raises(
+        ValidationError,
+        match="at least 32 characters",
+    ):
+        Settings(jwt_secret_key="too-short", _env_file=None)
+
+
+def test_production_rejects_development_jwt_secret() -> None:
+    with pytest.raises(
+        ValidationError,
+        match="unique JWT_SECRET_KEY",
+    ):
+        Settings(environment="production", _env_file=None)

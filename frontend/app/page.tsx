@@ -39,6 +39,7 @@ import {
   TimerReset,
   Unplug
 } from "lucide-react";
+import { authenticatedFetch } from "@/lib/auth";
 
 type ThemeMode = "dark" | "light";
 type IconType = ComponentType<SVGProps<SVGSVGElement>>;
@@ -3780,7 +3781,7 @@ async function apiFetch(
   );
 
   try {
-    return await fetch(`${API_BASE_URL}${path}`, {
+    return await authenticatedFetch(API_BASE_URL, path, {
       ...init,
       signal: controller.signal
     });

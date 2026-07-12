@@ -4,6 +4,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from backend.app.api.dependencies import get_current_admin_user
 from backend.app.db.base import Base
 from backend.app.db.init_db import seed_default_user
 from backend.app.db.models import User
@@ -75,7 +76,11 @@ def test_admin_me_returns_403_for_non_admin(
     )
     db_session.commit()
 
-    response = client.get("/admin/me?admin_user_id=2")
+    app.dependency_overrides[get_current_admin_user] = lambda: (
+        db_session.get(User, 2)
+    )
+
+    response = client.get("/admin/me")
 
     assert response.status_code == 403
 

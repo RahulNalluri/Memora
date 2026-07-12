@@ -2,7 +2,7 @@ from functools import lru_cache
 from typing import Annotated
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -20,6 +20,19 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./data/memora.db"
     default_user_id: int = 1
     default_timezone: str = "UTC"
+
+    auth_required: bool = False
+    jwt_secret_key: str = (
+        "memora-development-secret-change-before-production"
+    )
+    jwt_algorithm: str = "HS256"
+    jwt_issuer: str = "memora-api"
+    jwt_audience: str = "memora-client"
+    jwt_access_token_minutes: int = Field(
+        default=30,
+        ge=5,
+        le=1440,
+    )
 
     scheduler_enabled: bool = False
     notification_delivery_interval_seconds: int = Field(
@@ -129,6 +142,24 @@ class Settings(BaseSettings):
             ]
 
         return value
+
+    @model_validator(mode="after")
+    def validate_jwt_configuration(self) -> "Settings":
+        if len(self.jwt_secret_key) < 32:
+            raise ValueError(
+                "jwt_secret_key must contain at least 32 characters"
+            )
+
+        if (
+            self.environment.strip().lower() == "production"
+            and self.jwt_secret_key
+            == "memora-development-secret-change-before-production"
+        ):
+            raise ValueError(
+                "Production requires a unique JWT_SECRET_KEY"
+            )
+
+        return self
 
 
 @lru_cache
