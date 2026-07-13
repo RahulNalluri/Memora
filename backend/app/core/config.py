@@ -63,6 +63,25 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://openrouter.ai/api/v1"
     llm_model: str = "google/gemma-4"
     llm_api_key: str | None = None
+    llm_fallback_models: Annotated[list[str], NoDecode] = Field(
+        default_factory=list
+    )
+    llm_request_timeout_seconds: float = Field(
+        default=60.0,
+        ge=5.0,
+        le=300.0,
+    )
+    llm_max_retries: int = Field(default=2, ge=0, le=5)
+    llm_retry_base_delay_seconds: float = Field(
+        default=1.0,
+        ge=0.0,
+        le=30.0,
+    )
+    llm_retry_max_delay_seconds: float = Field(
+        default=8.0,
+        ge=0.0,
+        le=60.0,
+    )
 
     gmail_oauth_client_id: str | None = None
     gmail_oauth_client_secret: str | None = None
@@ -139,6 +158,21 @@ class Settings(BaseSettings):
                 scope.strip()
                 for scope in value.split(",")
                 if scope.strip()
+            ]
+
+        return value
+
+    @field_validator("llm_fallback_models", mode="before")
+    @classmethod
+    def parse_llm_fallback_models(
+        cls,
+        value: str | list[str],
+    ) -> list[str]:
+        if isinstance(value, str):
+            return [
+                model.strip()
+                for model in value.split(",")
+                if model.strip()
             ]
 
         return value

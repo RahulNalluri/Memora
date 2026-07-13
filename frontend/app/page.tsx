@@ -3792,6 +3792,12 @@ async function apiFetch(
       );
     }
 
+    if (error instanceof TypeError) {
+      throw new Error(
+        "Cannot reach the Memora backend. Check that it is running and try again.",
+      );
+    }
+
     throw error;
   } finally {
     window.clearTimeout(timeoutId);
@@ -3807,13 +3813,17 @@ async function parseApiResponse<T>(response: Response): Promise<T> {
 
   try {
     const payload = await response.json();
-    if (
-      payload &&
-      typeof payload === "object" &&
-      "detail" in payload &&
-      typeof payload.detail === "string"
-    ) {
-      message = payload.detail;
+    if (payload && typeof payload === "object" && "detail" in payload) {
+      if (typeof payload.detail === "string") {
+        message = payload.detail;
+      } else if (
+        payload.detail &&
+        typeof payload.detail === "object" &&
+        "message" in payload.detail &&
+        typeof payload.detail.message === "string"
+      ) {
+        message = payload.detail.message;
+      }
     }
   } catch {
     // Keep the generic status message when the backend response is not JSON.

@@ -1,9 +1,19 @@
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
 from typing import Any
 
 import httpx
 from pydantic import BaseModel, Field
 
 from backend.app.core.config import Settings
+
+
+logger = logging.getLogger(__name__)
+
+RETRYABLE_HTTP_STATUSES = {408, 429, 500, 502, 503, 504}
 
 
 class LLMMessage(BaseModel):
@@ -27,6 +37,31 @@ class LLMResponse(BaseModel):
 
 
 class LLMProviderError(Exception):
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str,
+        provider: str,
+        model: str,
+        retryable: bool,
+        status_code: int | None = None,
+        retry_after_seconds: float | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.provider = provider
+        self.model = model
+        self.retryable = retryable
+        self.status_code = status_code
+        self.retry_after_seconds = retry_after_seconds
+
+
+class LLMConfigurationError(LLMProviderError):
+    pass
+
+
+class LLMProviderRequestError(LLMProviderError):
     pass
 
 
@@ -38,10 +73,20 @@ class LLMProviderResponseError(LLMProviderError):
         provider: str,
         model: str,
         response_preview: str,
+        code: str = "llm_invalid_response",
+        retryable: bool = False,
+        status_code: int | None = None,
+        retry_after_seconds: float | None = None,
     ) -> None:
-        super().__init__(message)
-        self.provider = provider
-        self.model = model
+        super().__init__(
+            message,
+            code=code,
+            provider=provider,
+            model=model,
+            retryable=retryable,
+            status_code=status_code,
+            retry_after_seconds=retry_after_seconds,
+        )
         self.response_preview = response_preview
 
 
@@ -50,79 +95,232 @@ class OpenAICompatibleLLMProvider:
         self,
         settings: Settings,
         client: httpx.Client | None = None,
+        sleeper: Callable[[float], None] = time.sleep,
     ) -> None:
         self.settings = settings
-        self.client = client or httpx.Client(timeout=60)
+        self.client = client or httpx.Client(
+            timeout=settings.llm_request_timeout_seconds
+        )
+        self.sleeper = sleeper
 
     def chat(self, request: LLMRequest) -> LLMResponse:
         if not self.settings.llm_api_key:
-            raise ValueError("LLM API key is not configured")
+            raise LLMConfigurationError(
+                "LLM API key is not configured.",
+                code="llm_not_configured",
+                provider=self.settings.llm_provider,
+                model=self.settings.llm_model,
+                retryable=False,
+            )
 
-        response = self.client.post(
-            f"{self.settings.llm_base_url.rstrip('/')}/chat/completions",
-            headers={
-                "Authorization": f"Bearer {self.settings.llm_api_key}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": self.settings.llm_model,
-                "messages": [message.model_dump() for message in request.messages],
-                "temperature": request.temperature,
-                "max_tokens": request.max_tokens,
-            },
+        models = self._candidate_models()
+        last_error: LLMProviderError | None = None
+
+        for model_index, model in enumerate(models):
+            try:
+                return self._chat_with_model(
+                    request=request,
+                    model=model,
+                )
+            except LLMProviderError as error:
+                last_error = error
+                has_fallback = model_index < len(models) - 1
+
+                if not error.retryable or not has_fallback:
+                    raise
+
+                logger.warning(
+                    "LLM model exhausted retries; trying fallback",
+                    extra={
+                        "provider": error.provider,
+                        "model": error.model,
+                        "error_code": error.code,
+                        "status_code": error.status_code,
+                    },
+                )
+
+        if last_error is not None:
+            raise last_error
+
+        raise LLMConfigurationError(
+            "No LLM model is configured.",
+            code="llm_not_configured",
+            provider=self.settings.llm_provider,
+            model=self.settings.llm_model,
+            retryable=False,
         )
+
+    def close(self) -> None:
+        self.client.close()
+
+    def _chat_with_model(
+        self,
+        *,
+        request: LLMRequest,
+        model: str,
+    ) -> LLMResponse:
+        max_attempts = self.settings.llm_max_retries + 1
+        last_error: LLMProviderError | None = None
+
+        for attempt in range(1, max_attempts + 1):
+            try:
+                response = self._send_request(
+                    request=request,
+                    model=model,
+                )
+                return self._parse_response(response=response, model=model)
+            except LLMProviderError as error:
+                last_error = error
+
+                if not error.retryable or attempt >= max_attempts:
+                    raise
+
+                delay = self._retry_delay(
+                    retry_number=attempt,
+                    retry_after_seconds=error.retry_after_seconds,
+                )
+                logger.warning(
+                    "Retrying transient LLM provider failure",
+                    extra={
+                        "provider": error.provider,
+                        "model": model,
+                        "attempt": attempt,
+                        "max_attempts": max_attempts,
+                        "delay_seconds": delay,
+                        "error_code": error.code,
+                        "status_code": error.status_code,
+                    },
+                )
+                self.sleeper(delay)
+
+        if last_error is not None:
+            raise last_error
+
+        raise RuntimeError("LLM request loop exited unexpectedly")
+
+    def _send_request(
+        self,
+        *,
+        request: LLMRequest,
+        model: str,
+    ) -> Any:
+        try:
+            response = self.client.post(
+                f"{self.settings.llm_base_url.rstrip('/')}/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {self.settings.llm_api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": model,
+                    "messages": [
+                        message.model_dump()
+                        for message in request.messages
+                    ],
+                    "temperature": request.temperature,
+                    "max_tokens": request.max_tokens,
+                },
+            )
+        except httpx.TimeoutException as error:
+            raise self._request_error(
+                "LLM provider request timed out.",
+                code="llm_timeout",
+                model=model,
+                retryable=True,
+            ) from error
+        except httpx.RequestError as error:
+            raise self._request_error(
+                "Could not connect to the LLM provider.",
+                code="llm_unavailable",
+                model=model,
+                retryable=True,
+            ) from error
+
         try:
             response.raise_for_status()
         except httpx.HTTPStatusError as error:
-            response_text = error.response.text if error.response is not None else ""
+            status_code = error.response.status_code
+            retryable = status_code in RETRYABLE_HTTP_STATUSES
+            response_text = error.response.text
+            retry_after = self._retry_after_seconds(error.response)
+
+            if status_code == 429:
+                code = "llm_rate_limited"
+                message = "LLM provider rate limit reached."
+            elif status_code in {401, 403}:
+                code = "llm_authentication_failed"
+                message = "LLM provider authentication failed."
+            elif retryable:
+                code = "llm_unavailable"
+                message = "LLM provider is temporarily unavailable."
+            else:
+                code = "llm_provider_rejected_request"
+                message = f"LLM provider rejected the request ({status_code})."
 
             raise LLMProviderResponseError(
-                f"LLM provider HTTP error: {error.response.status_code}",
+                message,
                 provider=self.settings.llm_provider,
-                model=self.settings.llm_model,
+                model=model,
                 response_preview=self._preview_payload(response_text),
+                code=code,
+                retryable=retryable,
+                status_code=status_code,
+                retry_after_seconds=retry_after,
             ) from error
 
+        return response
+
+    def _parse_response(self, *, response: Any, model: str) -> LLMResponse:
         try:
             payload = response.json()
         except ValueError as error:
             raise self._response_error(
-                "LLM provider returned non-JSON response",
+                "LLM provider returned a non-JSON response.",
                 payload=response.text,
+                model=model,
+                retryable=True,
             ) from error
 
         if not isinstance(payload, dict):
             raise self._response_error(
-                "LLM provider returned invalid response shape",
+                "LLM provider returned an invalid response shape.",
                 payload=payload,
+                model=model,
+                retryable=True,
             )
 
         choices = payload.get("choices")
         if not isinstance(choices, list) or not choices:
             raise self._response_error(
-                "LLM provider response did not include choices",
+                "LLM provider response did not include choices.",
                 payload=payload,
+                model=model,
+                retryable=True,
             )
 
         choice = choices[0]
         if not isinstance(choice, dict):
             raise self._response_error(
-                "LLM provider choice has invalid shape",
+                "LLM provider choice has an invalid shape.",
                 payload=payload,
+                model=model,
             )
 
         message = choice.get("message")
         if not isinstance(message, dict):
             raise self._response_error(
-                "LLM provider choice did not include a message",
+                "LLM provider choice did not include a message.",
                 payload=payload,
+                model=model,
             )
 
         content = message.get("content")
-        if not isinstance(content, str):
+        if not isinstance(content, str) or not content.strip():
             raise self._response_error(
-                "LLM provider message did not include text content",
+                "LLM provider message did not include text content.",
                 payload=payload,
+                model=model,
+                retryable=True,
             )
 
         usage = payload.get("usage", {})
@@ -131,33 +329,94 @@ class OpenAICompatibleLLMProvider:
 
         return LLMResponse(
             content=content,
-            model=payload.get("model", self.settings.llm_model),
+            model=payload.get("model", model),
             prompt_tokens=usage.get("prompt_tokens"),
             completion_tokens=usage.get("completion_tokens"),
             total_tokens=usage.get("total_tokens"),
             raw_response=payload,
         )
 
-    def close(self) -> None:
-        self.client.close()
+    def _candidate_models(self) -> list[str]:
+        models: list[str] = []
+
+        for model in [
+            self.settings.llm_model,
+            *self.settings.llm_fallback_models,
+        ]:
+            normalized = model.strip()
+            if normalized and normalized not in models:
+                models.append(normalized)
+
+        return models
+
+    def _request_error(
+        self,
+        message: str,
+        *,
+        code: str,
+        model: str,
+        retryable: bool,
+    ) -> LLMProviderRequestError:
+        return LLMProviderRequestError(
+            message,
+            code=code,
+            provider=self.settings.llm_provider,
+            model=model,
+            retryable=retryable,
+        )
 
     def _response_error(
         self,
         message: str,
         *,
         payload: Any,
+        model: str,
+        retryable: bool = False,
     ) -> LLMProviderResponseError:
         return LLMProviderResponseError(
             message,
             provider=self.settings.llm_provider,
-            model=self.settings.llm_model,
+            model=model,
             response_preview=self._preview_payload(payload),
+            retryable=retryable,
         )
 
-    def _preview_payload(
+    def _retry_delay(
         self,
-        payload: Any,
-    ) -> str:
+        *,
+        retry_number: int,
+        retry_after_seconds: float | None,
+    ) -> float:
+        if retry_after_seconds is not None:
+            return min(
+                retry_after_seconds,
+                self.settings.llm_retry_max_delay_seconds,
+            )
+
+        exponential_delay = (
+            self.settings.llm_retry_base_delay_seconds
+            * (2 ** (retry_number - 1))
+        )
+        return min(
+            exponential_delay,
+            self.settings.llm_retry_max_delay_seconds,
+        )
+
+    @staticmethod
+    def _retry_after_seconds(response: httpx.Response) -> float | None:
+        value = response.headers.get("Retry-After")
+        if not value:
+            return None
+
+        try:
+            parsed = float(value)
+        except ValueError:
+            return None
+
+        return max(0.0, parsed)
+
+    @staticmethod
+    def _preview_payload(payload: Any) -> str:
         preview = str(payload)
 
         if len(preview) > 500:

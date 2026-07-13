@@ -1,67 +1,116 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
 import httpx
 import pytest
 from pydantic import ValidationError
 
 from backend.app.core.config import Settings
 from backend.app.services.llm.provider import (
+    LLMConfigurationError,
     LLMMessage,
+    LLMProviderRequestError,
     LLMProviderResponseError,
     LLMRequest,
     OpenAICompatibleLLMProvider,
 )
 
 
-def make_settings() -> Settings:
-    return Settings(
-        llm_api_key="test-key",
-        llm_base_url="https://example.com/v1",
-        llm_model="test-model",
-        llm_provider="test-provider",
+def make_settings(**overrides: Any) -> Settings:
+    values = {
+        "llm_api_key": "test-key",
+        "llm_base_url": "https://example.com/v1",
+        "llm_model": "primary-model",
+        "llm_provider": "test-provider",
+        "llm_max_retries": 0,
+        "llm_retry_base_delay_seconds": 1.0,
+        "llm_retry_max_delay_seconds": 8.0,
+        "_env_file": None,
+    }
+    values.update(overrides)
+    return Settings(**values)
+
+
+def request_payload() -> LLMRequest:
+    return LLMRequest(
+        messages=[LLMMessage(role="user", content="Hello")]
     )
 
+
+def success_payload(model: str = "primary-model") -> dict[str, Any]:
+    return {
+        "model": model,
+        "choices": [
+            {"message": {"content": '{"primary_intent":"greeting"}'}}
+        ],
+        "usage": {
+            "prompt_tokens": 10,
+            "completion_tokens": 5,
+            "total_tokens": 15,
+        },
+    }
+
+
 class FakeHTTPResponse:
-    def __init__(self, payload: dict) -> None:
+    def __init__(self, payload: dict[str, Any]) -> None:
         self.payload = payload
+        self.text = str(payload)
 
     def raise_for_status(self) -> None:
         return None
 
-    def json(self) -> dict:
+    def json(self) -> dict[str, Any]:
         return self.payload
 
 
-class FakeHTTPClient:
-    def __init__(self) -> None:
-        self.last_url: str | None = None
-        self.last_headers: dict | None = None
-        self.last_json: dict | None = None
+class RecordingHTTPClient:
+    def __init__(
+        self,
+        responder: Callable[[dict[str, Any]], Any] | None = None,
+    ) -> None:
+        self.responder = responder
+        self.requests: list[dict[str, Any]] = []
         self.closed = False
 
-    def post(self, url: str, headers: dict, json: dict) -> FakeHTTPResponse:
-        self.last_url = url
-        self.last_headers = headers
-        self.last_json = json
+    def post(
+        self,
+        url: str,
+        headers: dict[str, str],
+        json: dict[str, Any],
+    ) -> Any:
+        recorded = {"url": url, "headers": headers, "json": json}
+        self.requests.append(recorded)
 
-        return FakeHTTPResponse(
-            {
-                "model": "test-model",
-                "choices": [
-                    {
-                        "message": {
-                            "content": "{\"primary_intent\":\"greeting\"}"
-                        }
-                    }
-                ],
-                "usage": {
-                    "prompt_tokens": 10,
-                    "completion_tokens": 5,
-                    "total_tokens": 15,
-                },
-            }
-        )
+        if self.responder is not None:
+            return self.responder(json)
+
+        return FakeHTTPResponse(success_payload(json["model"]))
 
     def close(self) -> None:
         self.closed = True
+
+
+def status_response(
+    status_code: int,
+    *,
+    retry_after: str | None = None,
+) -> httpx.Response:
+    request = httpx.Request(
+        "POST",
+        "https://example.com/v1/chat/completions",
+    )
+    headers = {}
+    if retry_after is not None:
+        headers["Retry-After"] = retry_after
+
+    return httpx.Response(
+        status_code=status_code,
+        request=request,
+        headers=headers,
+        text='{"error":{"message":"provider failure"}}',
+    )
 
 
 def test_llm_request_requires_valid_temperature() -> None:
@@ -73,23 +122,28 @@ def test_llm_request_requires_valid_temperature() -> None:
 
 
 def test_provider_requires_api_key() -> None:
-    settings = Settings(llm_api_key=None)
-    provider = OpenAICompatibleLLMProvider(settings=settings, client=FakeHTTPClient())
+    settings = make_settings(llm_api_key=None)
+    provider = OpenAICompatibleLLMProvider(
+        settings=settings,
+        client=RecordingHTTPClient(),
+    )
 
-    with pytest.raises(ValueError, match="LLM API key is not configured"):
-        provider.chat(
-            LLMRequest(messages=[LLMMessage(role="user", content="Hello")])
-        )
+    with pytest.raises(
+        LLMConfigurationError,
+        match="LLM API key is not configured",
+    ) as error_info:
+        provider.chat(request_payload())
+
+    assert error_info.value.code == "llm_not_configured"
+    assert error_info.value.retryable is False
 
 
 def test_provider_sends_openai_compatible_request() -> None:
-    settings = Settings(
-        llm_api_key="test-key",
-        llm_base_url="https://example.com/v1",
-        llm_model="test-model",
+    client = RecordingHTTPClient()
+    provider = OpenAICompatibleLLMProvider(
+        settings=make_settings(),
+        client=client,
     )
-    fake_client = FakeHTTPClient()
-    provider = OpenAICompatibleLLMProvider(settings=settings, client=fake_client)
 
     response = provider.chat(
         LLMRequest(
@@ -102,79 +156,134 @@ def test_provider_sends_openai_compatible_request() -> None:
         )
     )
 
-    assert fake_client.last_url == "https://example.com/v1/chat/completions"
-    assert fake_client.last_headers == {
-        "Authorization": "Bearer test-key",
-        "Content-Type": "application/json",
-    }
-    assert fake_client.last_json == {
-        "model": "test-model",
-        "messages": [
-            {"role": "system", "content": "Classify this message."},
-            {"role": "user", "content": "Hi"},
-        ],
-        "temperature": 0.2,
-        "max_tokens": 100,
-    }
-
-    assert response.content == "{\"primary_intent\":\"greeting\"}"
-    assert response.model == "test-model"
+    assert client.requests == [
+        {
+            "url": "https://example.com/v1/chat/completions",
+            "headers": {
+                "Authorization": "Bearer test-key",
+                "Content-Type": "application/json",
+            },
+            "json": {
+                "model": "primary-model",
+                "messages": [
+                    {"role": "system", "content": "Classify this message."},
+                    {"role": "user", "content": "Hi"},
+                ],
+                "temperature": 0.2,
+                "max_tokens": 100,
+            },
+        }
+    ]
+    assert response.content == '{"primary_intent":"greeting"}'
+    assert response.model == "primary-model"
     assert response.prompt_tokens == 10
     assert response.completion_tokens == 5
     assert response.total_tokens == 15
 
 
-def test_provider_close_closes_client() -> None:
-    settings = Settings(llm_api_key="test-key")
-    fake_client = FakeHTTPClient()
-    provider = OpenAICompatibleLLMProvider(settings=settings, client=fake_client)
-
-    provider.close()
-
-    assert fake_client.closed is True
-    
-    
-def test_provider_wraps_http_status_errors() -> None:
+def test_provider_retries_timeout_with_exponential_backoff() -> None:
     request = httpx.Request(
         "POST",
         "https://example.com/v1/chat/completions",
     )
-    response = httpx.Response(
-        status_code=429,
-        request=request,
-        text='{"error":{"message":"rate limited"}}',
+
+    def timeout(_: dict[str, Any]) -> Any:
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    client = RecordingHTTPClient(timeout)
+    delays: list[float] = []
+    provider = OpenAICompatibleLLMProvider(
+        settings=make_settings(llm_max_retries=2),
+        client=client,
+        sleeper=delays.append,
     )
 
-    class FailingHTTPResponse:
-        text = response.text
+    with pytest.raises(LLMProviderRequestError) as error_info:
+        provider.chat(request_payload())
 
-        def raise_for_status(self) -> None:
-            raise httpx.HTTPStatusError(
-                "Too Many Requests",
-                request=request,
-                response=response,
-            )
+    assert error_info.value.code == "llm_timeout"
+    assert error_info.value.retryable is True
+    assert len(client.requests) == 3
+    assert delays == [1.0, 2.0]
 
-    class FailingHTTPClient:
-        def post(self, url: str, headers: dict, json: dict):
-            return FailingHTTPResponse()
 
-        def close(self) -> None:
-            return None
+def test_provider_retries_rate_limit_using_retry_after() -> None:
+    responses: list[Any] = [
+        status_response(429, retry_after="3"),
+        FakeHTTPResponse(success_payload()),
+    ]
 
+    def respond(_: dict[str, Any]) -> Any:
+        return responses.pop(0)
+
+    client = RecordingHTTPClient(respond)
+    delays: list[float] = []
+    provider = OpenAICompatibleLLMProvider(
+        settings=make_settings(llm_max_retries=1),
+        client=client,
+        sleeper=delays.append,
+    )
+
+    response = provider.chat(request_payload())
+
+    assert response.model == "primary-model"
+    assert len(client.requests) == 2
+    assert delays == [3.0]
+
+
+def test_provider_does_not_retry_authentication_failure() -> None:
+    response = status_response(401)
+
+    def reject(_: dict[str, Any]) -> Any:
+        return response
+
+    client = RecordingHTTPClient(reject)
+    delays: list[float] = []
+    provider = OpenAICompatibleLLMProvider(
+        settings=make_settings(llm_max_retries=3),
+        client=client,
+        sleeper=delays.append,
+    )
+
+    with pytest.raises(LLMProviderResponseError) as error_info:
+        provider.chat(request_payload())
+
+    assert error_info.value.code == "llm_authentication_failed"
+    assert error_info.value.status_code == 401
+    assert error_info.value.retryable is False
+    assert len(client.requests) == 1
+    assert delays == []
+
+
+def test_provider_uses_fallback_after_retryable_primary_failure() -> None:
+    def respond(payload: dict[str, Any]) -> Any:
+        if payload["model"] == "primary-model":
+            return status_response(503)
+        return FakeHTTPResponse(success_payload(payload["model"]))
+
+    client = RecordingHTTPClient(respond)
+    provider = OpenAICompatibleLLMProvider(
+        settings=make_settings(llm_fallback_models=["fallback-model"]),
+        client=client,
+        sleeper=lambda _: None,
+    )
+
+    response = provider.chat(request_payload())
+
+    assert response.model == "fallback-model"
+    assert [item["json"]["model"] for item in client.requests] == [
+        "primary-model",
+        "fallback-model",
+    ]
+
+
+def test_provider_close_closes_client() -> None:
+    client = RecordingHTTPClient()
     provider = OpenAICompatibleLLMProvider(
         settings=make_settings(),
-        client=FailingHTTPClient(),
+        client=client,
     )
 
-    with pytest.raises(
-        LLMProviderResponseError,
-        match="LLM provider HTTP error: 429",
-    ) as error_info:
-        provider.chat(
-            LLMRequest(messages=[LLMMessage(role="user", content="Hello")])
-        )
+    provider.close()
 
-    assert error_info.value.provider == "test-provider"
-    assert error_info.value.model == "test-model"
-    assert "rate limited" in error_info.value.response_preview
+    assert client.closed is True

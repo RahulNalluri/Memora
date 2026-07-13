@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from backend.app.api.exception_handlers import llm_provider_exception_handler
 from backend.app.api.routes.admin import router as admin_router
 from backend.app.api.routes.auth import router as auth_router
 from backend.app.api.routes.chat import router as chat_router
@@ -15,6 +16,7 @@ from backend.app.api.routes.reminders import router as reminders_router
 from backend.app.api.routes.tasks import router as tasks_router
 from backend.app.api.routes.watchlist import router as watchlist_router
 from backend.app.core.config import get_settings
+from backend.app.services.llm.provider import LLMProviderError
 from backend.app.scheduler.scheduler import (
     create_scheduler,
     shutdown_scheduler,
@@ -66,6 +68,11 @@ app = FastAPI(
     title="Memora API",
     version="0.1.0",
     lifespan=lifespan,
+)
+
+app.add_exception_handler(
+    LLMProviderError,
+    llm_provider_exception_handler,
 )
 
 settings = get_settings()

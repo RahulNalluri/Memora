@@ -47,3 +47,16 @@ def test_production_rejects_development_jwt_secret() -> None:
         match="unique JWT_SECRET_KEY",
     ):
         Settings(environment="production", _env_file=None)
+
+
+def test_settings_parse_comma_separated_llm_fallback_models() -> None:
+    settings = Settings(
+        llm_fallback_models=" model-a, model-b, model-a ",
+        _env_file=None,
+    )
+
+    assert settings.llm_fallback_models == [
+        "model-a",
+        "model-b",
+        "model-a",
+    ]
