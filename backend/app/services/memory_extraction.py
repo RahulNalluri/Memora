@@ -4,19 +4,17 @@ import re
 from datetime import datetime
 from typing import Any
 
-from pydantic import ValidationError
-
 from backend.app.prompts.loader import render_prompt
 from backend.app.schemas.discovery import DiscoveryResult
 from backend.app.schemas.memory_extraction import MemoryExtractionResult
-from backend.app.services.llm.json_parser import (
-    LLMJSONParseError,
-    parse_llm_json_object,
-)
 from backend.app.services.llm.provider import (
     LLMMessage,
     LLMRequest,
     OpenAICompatibleLLMProvider,
+)
+from backend.app.services.llm.structured_output import (
+    StructuredOutputError,
+    request_structured_output,
 )
 
 
@@ -142,31 +140,33 @@ class MemoryExtractionService:
             current_datetime=current_datetime.isoformat(),
         )
 
-        response = self.llm_provider.chat(
-            LLMRequest(
-                messages=[
-                    LLMMessage(
-                        role="system",
-                        content=prompt,
-                    )
-                ],
-                temperature=0.1,
-                max_tokens=1800,
-            )
+        request = LLMRequest(
+            messages=[
+                LLMMessage(
+                    role="system",
+                    content=prompt,
+                )
+            ],
+            temperature=0.1,
+            max_tokens=1800,
         )
 
         try:
-            payload = parse_llm_json_object(response.content)
-        except LLMJSONParseError as error:
-            raise MemoryExtractionJSONError(
-                f"LLM returned invalid memory extraction JSON: {error}"
-            ) from error
+            return request_structured_output(
+                llm_provider=self.llm_provider,
+                request=request,
+                response_model=MemoryExtractionResult,
+            )
+        except StructuredOutputError as error:
+            if error.kind == "json":
+                raise MemoryExtractionJSONError(
+                    "LLM returned invalid memory extraction JSON after "
+                    "structured-output recovery."
+                ) from error
 
-        try:
-            return MemoryExtractionResult(**payload)
-        except ValidationError as error:
             raise MemoryExtractionValidationError(
-                "LLM returned invalid memory extraction data"
+                "LLM returned invalid memory extraction data after "
+                "structured-output recovery."
             ) from error
 
     def _extract_deterministically(

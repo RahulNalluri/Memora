@@ -32,6 +32,19 @@ class FakeLLMProvider:
         )
 
 
+class SequenceLLMProvider:
+    def __init__(self, contents: list[str]) -> None:
+        self.contents = list(contents)
+        self.requests = []
+
+    def chat(self, request):
+        self.requests.append(request)
+        return LLMResponse(
+            content=self.contents.pop(0),
+            model="fake-model",
+        )
+
+
 def test_discovery_detects_create_habit_without_llm() -> None:
     service = DiscoveryService(llm_provider=FailingLLMProvider())
 
@@ -264,3 +277,43 @@ def test_discovery_service_rejects_invalid_discovery_data_from_llm_fallback() ->
             user_message="Classify the cobalt lamp note.",
             current_datetime=datetime(2026, 5, 31, 10, 0, 0),
         )
+
+
+def test_discovery_service_recovers_from_incomplete_json() -> None:
+    provider = SequenceLLMProvider(
+        [
+            '{"primary_intent":"general_question"',
+            """
+            {
+              "primary_intent": "general_question",
+              "secondary_intents": [],
+              "memory_candidate": false,
+              "memory_type": null,
+              "importance_score": 0,
+              "requires_retrieval": false,
+              "retrieval_targets": [],
+              "requires_llm_response": true,
+              "requires_action": false,
+              "action_type": "answer_question",
+              "entities": [],
+              "keywords": [],
+              "sensitive_data_detected": false,
+              "sensitive_data_types": [],
+              "should_store": false,
+              "reasoning": "Message requires a generated answer."
+            }
+            """,
+        ]
+    )
+    service = DiscoveryService(llm_provider=provider)
+
+    result = service.discover(
+        user_message="Explain the cobalt lamp note.",
+        current_datetime=datetime(2026, 5, 31, 10, 0, 0),
+    )
+
+    assert result.primary_intent == "general_question"
+    assert len(provider.requests) == 2
+    assert "previous response could not be accepted" in (
+        provider.requests[1].messages[-1].content
+    )

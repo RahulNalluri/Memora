@@ -1,14 +1,24 @@
 from __future__ import annotations
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from backend.app.api.exception_handlers import (
     llm_provider_exception_handler,
+    llm_structured_output_exception_handler,
+)
+from backend.app.services.discovery import (
+    DiscoveryJSONError,
+    DiscoveryServiceError,
 )
 from backend.app.services.llm.provider import (
     LLMProviderError,
     LLMProviderResponseError,
+)
+from backend.app.services.memory_extraction import (
+    MemoryExtractionServiceError,
+    MemoryExtractionValidationError,
 )
 
 
@@ -17,6 +27,26 @@ def create_test_client(error: LLMProviderError) -> TestClient:
     app.add_exception_handler(
         LLMProviderError,
         llm_provider_exception_handler,
+    )
+
+    @app.get("/fail")
+    def fail() -> None:
+        raise error
+
+    return TestClient(app)
+
+
+def create_structured_error_client(
+    error: DiscoveryServiceError | MemoryExtractionServiceError,
+) -> TestClient:
+    app = FastAPI()
+    app.add_exception_handler(
+        DiscoveryServiceError,
+        llm_structured_output_exception_handler,
+    )
+    app.add_exception_handler(
+        MemoryExtractionServiceError,
+        llm_structured_output_exception_handler,
     )
 
     @app.get("/fail")
@@ -78,3 +108,35 @@ def test_provider_authentication_error_returns_service_unavailable() -> None:
         "message": "Memora's AI provider is not configured correctly.",
         "retryable": False,
     }
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        DiscoveryJSONError(
+            "Private malformed discovery response: secret prompt data"
+        ),
+        MemoryExtractionValidationError(
+            "Private validation details: sensitive memory data"
+        ),
+    ],
+)
+def test_structured_output_error_returns_safe_retryable_response(
+    error: DiscoveryServiceError | MemoryExtractionServiceError,
+) -> None:
+    client = create_structured_error_client(error)
+
+    response = client.get("/fail")
+
+    assert response.status_code == 502
+    assert response.json() == {
+        "detail": {
+            "code": "llm_structured_output_invalid",
+            "message": (
+                "Memora could not understand the AI response. "
+                "Please try again."
+            ),
+            "retryable": True,
+        }
+    }
+    assert str(error) not in response.text

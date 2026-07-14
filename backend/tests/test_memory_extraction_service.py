@@ -28,6 +28,19 @@ class FakeLLMProvider:
         )
 
 
+class SequenceLLMProvider:
+    def __init__(self, contents: list[str]) -> None:
+        self.contents = list(contents)
+        self.requests = []
+
+    def chat(self, request):
+        self.requests.append(request)
+        return LLMResponse(
+            content=self.contents.pop(0),
+            model="fake-model",
+        )
+
+
 def make_watchlist_discovery_result() -> DiscoveryResult:
     return DiscoveryResult(
         primary_intent="create_watchlist_item",
@@ -146,6 +159,50 @@ def test_memory_extraction_service_rejects_invalid_json() -> None:
             discovery_result=make_watchlist_discovery_result(),
             current_datetime=datetime(2026, 6, 9, 10, 0, 0),
         )
+
+
+def test_memory_extraction_recovers_from_invalid_schema_data() -> None:
+    provider = SequenceLLMProvider(
+        [
+            """
+            {
+              "raw_input": "I want to watch Interstellar this weekend.",
+              "summary": "Watch Interstellar.",
+              "intent": "create_watchlist_item",
+              "memory_type": "not_real",
+              "importance_score": 5,
+              "confidence_score": 0.95,
+              "entities": [],
+              "keywords": ["interstellar"],
+              "metadata": {}
+            }
+            """,
+            """
+            {
+              "raw_input": "I want to watch Interstellar this weekend.",
+              "summary": "User wants to watch Interstellar this weekend.",
+              "intent": "create_watchlist_item",
+              "memory_type": "watchlist",
+              "importance_score": 5,
+              "confidence_score": 0.95,
+              "entities": [],
+              "keywords": ["movie", "interstellar", "watch"],
+              "metadata": {"item_type": "movie"}
+            }
+            """,
+        ]
+    )
+    service = MemoryExtractionService(llm_provider=provider)
+
+    result = service.extract(
+        user_message="I want to watch Interstellar this weekend.",
+        discovery_result=make_watchlist_discovery_result(),
+        current_datetime=datetime(2026, 6, 9, 10, 0, 0),
+    )
+
+    assert result.memory_type == "watchlist"
+    assert result.metadata["item_type"] == "movie"
+    assert len(provider.requests) == 2
 
 
 def test_memory_extraction_service_rejects_invalid_schema_data() -> None:

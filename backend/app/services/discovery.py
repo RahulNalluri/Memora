@@ -5,18 +5,16 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable
 
-from pydantic import ValidationError
-
 from backend.app.prompts.loader import render_discovery_prompt
 from backend.app.schemas.discovery import DiscoveryResult
-from backend.app.services.llm.json_parser import (
-    LLMJSONParseError,
-    parse_llm_json_object,
-)
 from backend.app.services.llm.provider import (
     LLMMessage,
     LLMRequest,
     OpenAICompatibleLLMProvider,
+)
+from backend.app.services.llm.structured_output import (
+    StructuredOutputError,
+    request_structured_output,
 )
 
 
@@ -84,31 +82,33 @@ class DiscoveryService:
             current_datetime=current_datetime.isoformat(),
         )
 
-        response = self.llm_provider.chat(
-            LLMRequest(
-                messages=[
-                    LLMMessage(
-                        role="system",
-                        content=prompt,
-                    )
-                ],
-                temperature=0.1,
-                max_tokens=2000,
-            )
+        request = LLMRequest(
+            messages=[
+                LLMMessage(
+                    role="system",
+                    content=prompt,
+                )
+            ],
+            temperature=0.1,
+            max_tokens=2000,
         )
 
         try:
-            payload = parse_llm_json_object(response.content)
-        except LLMJSONParseError as error:
-            raise DiscoveryJSONError(
-                f"LLM returned invalid JSON: {error}"
-            ) from error
+            return request_structured_output(
+                llm_provider=self.llm_provider,
+                request=request,
+                response_model=DiscoveryResult,
+            )
+        except StructuredOutputError as error:
+            if error.kind == "json":
+                raise DiscoveryJSONError(
+                    "LLM returned invalid JSON after structured-output "
+                    "recovery."
+                ) from error
 
-        try:
-            return DiscoveryResult(**payload)
-        except ValidationError as error:
             raise DiscoveryValidationError(
-                "LLM returned invalid discovery data"
+                "LLM returned invalid discovery data after "
+                "structured-output recovery."
             ) from error
 
     def _discover_deterministically(

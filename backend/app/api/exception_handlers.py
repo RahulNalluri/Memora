@@ -6,7 +6,11 @@ import math
 from fastapi import Request, status
 from fastapi.responses import JSONResponse
 
+from backend.app.services.discovery import DiscoveryServiceError
 from backend.app.services.llm.provider import LLMProviderError
+from backend.app.services.memory_extraction import (
+    MemoryExtractionServiceError,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -75,6 +79,34 @@ async def llm_provider_exception_handler(
                 "code": error.code,
                 "message": message,
                 "retryable": error.retryable,
+            }
+        },
+    )
+
+
+async def llm_structured_output_exception_handler(
+    request: Request,
+    error: DiscoveryServiceError | MemoryExtractionServiceError,
+) -> JSONResponse:
+    logger.error(
+        "LLM structured output recovery failed",
+        extra={
+            "path": request.url.path,
+            "error_type": type(error).__name__,
+            "retryable": True,
+        },
+    )
+
+    return JSONResponse(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        content={
+            "detail": {
+                "code": "llm_structured_output_invalid",
+                "message": (
+                    "Memora could not understand the AI response. "
+                    "Please try again."
+                ),
+                "retryable": True,
             }
         },
     )

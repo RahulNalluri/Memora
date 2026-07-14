@@ -1,10 +1,14 @@
 from fastapi.testclient import TestClient
 
-from backend.app.api.dependencies import get_chat_service
+from backend.app.api.dependencies import (
+    get_chat_service,
+    get_current_user_id,
+)
 from backend.app.main import app
 from backend.app.schemas.chat import ChatRequest, ChatResponse
 from backend.app.schemas.discovery import DiscoveryResult
 from backend.app.services.chat import ChatConversationNotFoundError
+from backend.app.services.discovery import DiscoveryJSONError
 
 
 class FakeChatService:
@@ -51,6 +55,13 @@ class FakeChatService:
 class FakeMissingConversationChatService:
     def handle_message(self, request: ChatRequest, current_datetime):
         raise ChatConversationNotFoundError("Conversation not found: 999")
+
+
+class FakeInvalidStructuredOutputChatService:
+    def handle_message(self, request: ChatRequest, current_datetime):
+        raise DiscoveryJSONError(
+            "Private malformed response containing user information"
+        )
 
 
 def test_chat_endpoint_returns_chat_response() -> None:
@@ -125,6 +136,35 @@ def test_chat_endpoint_returns_404_for_missing_conversation() -> None:
 
         assert response.status_code == 404
         assert response.json()["detail"] == "Conversation not found: 999"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_chat_endpoint_returns_safe_structured_output_error() -> None:
+    app.dependency_overrides[get_chat_service] = (
+        lambda: FakeInvalidStructuredOutputChatService()
+    )
+    app.dependency_overrides[get_current_user_id] = lambda: 1
+
+    try:
+        client = TestClient(app)
+        response = client.post(
+            "/chat",
+            json={"message": "Classify this uncertain request."},
+        )
+
+        assert response.status_code == 502
+        assert response.json() == {
+            "detail": {
+                "code": "llm_structured_output_invalid",
+                "message": (
+                    "Memora could not understand the AI response. "
+                    "Please try again."
+                ),
+                "retryable": True,
+            }
+        }
+        assert "Private malformed response" not in response.text
     finally:
         app.dependency_overrides.clear()
 
