@@ -40,6 +40,11 @@ def _public_error(error: LLMProviderError) -> tuple[int, str]:
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "Memora's AI provider is temporarily unavailable.",
         )
+    if error.code == "llm_privacy_route_unavailable":
+        return (
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "No privacy-compatible AI model is currently available.",
+        )
 
     return (
         status.HTTP_502_BAD_GATEWAY,

@@ -60,3 +60,39 @@ def test_settings_parse_comma_separated_llm_fallback_models() -> None:
         "model-b",
         "model-a",
     ]
+
+
+def test_settings_parse_comma_separated_public_only_models() -> None:
+    settings = Settings(
+        llm_fallback_models=["public-a", "public-b"],
+        llm_public_only_models=" public-a, public-b ",
+        _env_file=None,
+    )
+
+    assert settings.llm_public_only_models == [
+        "public-a",
+        "public-b",
+    ]
+
+
+def test_settings_rejects_unknown_public_only_model() -> None:
+    with pytest.raises(
+        ValidationError,
+        match="must also be configured",
+    ):
+        Settings(
+            llm_model="primary-model",
+            llm_fallback_models=["fallback-model"],
+            llm_public_only_models=["misspelled-model"],
+            _env_file=None,
+        )
+
+
+def test_settings_matches_public_only_model_without_free_suffix() -> None:
+    settings = Settings(
+        llm_fallback_models=["public-model:free"],
+        llm_public_only_models=["public-model"],
+        _env_file=None,
+    )
+
+    assert settings.llm_public_only_models == ["public-model"]

@@ -10,7 +10,9 @@ from pydantic import ValidationError
 from backend.app.core.config import Settings
 from backend.app.services.llm.provider import (
     LLMConfigurationError,
+    LLMDataClassification,
     LLMMessage,
+    LLMPrivacyRoutingError,
     LLMProviderRequestError,
     LLMProviderResponseError,
     LLMRequest,
@@ -119,6 +121,13 @@ def test_llm_request_requires_valid_temperature() -> None:
             messages=[LLMMessage(role="user", content="Hello")],
             temperature=3.0,
         )
+
+
+def test_llm_request_defaults_to_private_data() -> None:
+    assert (
+        request_payload().data_classification
+        == LLMDataClassification.PRIVATE
+    )
 
 
 def test_provider_requires_api_key() -> None:
@@ -274,6 +283,112 @@ def test_provider_uses_fallback_after_retryable_primary_failure() -> None:
     assert [item["json"]["model"] for item in client.requests] == [
         "primary-model",
         "fallback-model",
+    ]
+
+
+def test_public_request_can_use_public_only_fallback() -> None:
+    def respond(payload: dict[str, Any]) -> Any:
+        if payload["model"] == "primary-model":
+            return status_response(503)
+        return FakeHTTPResponse(success_payload(payload["model"]))
+
+    client = RecordingHTTPClient(respond)
+    provider = OpenAICompatibleLLMProvider(
+        settings=make_settings(
+            llm_fallback_models=["public-fallback:free"],
+            llm_public_only_models=["public-fallback"],
+        ),
+        client=client,
+        sleeper=lambda _: None,
+    )
+
+    response = provider.chat(
+        LLMRequest(
+            messages=[LLMMessage(role="user", content="Public question")],
+            data_classification="public",
+        )
+    )
+
+    assert response.model == "public-fallback:free"
+    assert [item["json"]["model"] for item in client.requests] == [
+        "primary-model",
+        "public-fallback:free",
+    ]
+
+
+@pytest.mark.parametrize("classification", ["private", "sensitive"])
+def test_non_public_request_skips_public_only_fallback(
+    classification: str,
+) -> None:
+    client = RecordingHTTPClient(
+        lambda _: status_response(503)
+    )
+    provider = OpenAICompatibleLLMProvider(
+        settings=make_settings(
+            llm_fallback_models=["public-fallback:free"],
+            llm_public_only_models=["public-fallback"],
+        ),
+        client=client,
+        sleeper=lambda _: None,
+    )
+
+    with pytest.raises(LLMProviderResponseError) as error_info:
+        provider.chat(
+            LLMRequest(
+                messages=[
+                    LLMMessage(role="user", content="Personal information")
+                ],
+                data_classification=classification,
+            )
+        )
+
+    assert error_info.value.code == "llm_unavailable"
+    assert [item["json"]["model"] for item in client.requests] == [
+        "primary-model"
+    ]
+
+
+def test_provider_fails_closed_when_every_model_is_public_only() -> None:
+    client = RecordingHTTPClient()
+    provider = OpenAICompatibleLLMProvider(
+        settings=make_settings(
+            llm_model="public-primary:free",
+            llm_fallback_models=["public-fallback:free"],
+            llm_public_only_models=[
+                "public-primary",
+                "public-fallback",
+            ],
+        ),
+        client=client,
+    )
+
+    with pytest.raises(
+        LLMPrivacyRoutingError,
+        match="No configured LLM model is eligible",
+    ) as error_info:
+        provider.chat(request_payload())
+
+    assert error_info.value.code == "llm_privacy_route_unavailable"
+    assert error_info.value.retryable is False
+    assert client.requests == []
+
+
+def test_private_request_skips_restricted_primary_for_eligible_fallback() -> None:
+    client = RecordingHTTPClient()
+    provider = OpenAICompatibleLLMProvider(
+        settings=make_settings(
+            llm_model="public-primary:free",
+            llm_fallback_models=["private-fallback"],
+            llm_public_only_models=["public-primary"],
+        ),
+        client=client,
+    )
+
+    response = provider.chat(request_payload())
+
+    assert response.model == "private-fallback"
+    assert [item["json"]["model"] for item in client.requests] == [
+        "private-fallback"
     ]
 
 

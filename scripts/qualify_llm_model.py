@@ -92,6 +92,7 @@ def qualification_settings(
         update={
             "llm_model": model,
             "llm_fallback_models": [],
+            "llm_public_only_models": [],
             "llm_max_retries": 0,
         }
     )

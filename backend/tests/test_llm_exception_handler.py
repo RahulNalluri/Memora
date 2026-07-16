@@ -13,6 +13,7 @@ from backend.app.services.discovery import (
     DiscoveryServiceError,
 )
 from backend.app.services.llm.provider import (
+    LLMPrivacyRoutingError,
     LLMProviderError,
     LLMProviderResponseError,
 )
@@ -108,6 +109,28 @@ def test_provider_authentication_error_returns_service_unavailable() -> None:
         "message": "Memora's AI provider is not configured correctly.",
         "retryable": False,
     }
+
+
+def test_privacy_routing_error_returns_safe_service_unavailable() -> None:
+    client = create_test_client(
+        LLMPrivacyRoutingError(
+            "Private routing details",
+            code="llm_privacy_route_unavailable",
+            provider="openrouter",
+            model="restricted-model",
+            retryable=False,
+        )
+    )
+
+    response = client.get("/fail")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == {
+        "code": "llm_privacy_route_unavailable",
+        "message": "No privacy-compatible AI model is currently available.",
+        "retryable": False,
+    }
+    assert "Private routing details" not in response.text
 
 
 @pytest.mark.parametrize(

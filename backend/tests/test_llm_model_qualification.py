@@ -10,7 +10,12 @@ from scripts.qualify_llm_model import (
 def test_qualification_settings_force_only_selected_model() -> None:
     settings = Settings(
         llm_model="primary-model",
-        llm_fallback_models=["fallback-one", "fallback-two"],
+        llm_fallback_models=[
+            "fallback-one",
+            "fallback-two",
+            "candidate-model:free",
+        ],
+        llm_public_only_models=["candidate-model:free"],
         llm_max_retries=3,
     )
 
@@ -21,6 +26,7 @@ def test_qualification_settings_force_only_selected_model() -> None:
 
     assert qualified.llm_model == "candidate-model:free"
     assert qualified.llm_fallback_models == []
+    assert qualified.llm_public_only_models == []
     assert qualified.llm_max_retries == 0
 
 

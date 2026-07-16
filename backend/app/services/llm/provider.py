@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
+from enum import StrEnum
 from typing import Any
 
 import httpx
@@ -21,10 +22,19 @@ class LLMMessage(BaseModel):
     content: str
 
 
+class LLMDataClassification(StrEnum):
+    PUBLIC = "public"
+    PRIVATE = "private"
+    SENSITIVE = "sensitive"
+
+
 class LLMRequest(BaseModel):
     messages: list[LLMMessage]
     temperature: float = Field(default=0.1, ge=0.0, le=2.0)
     max_tokens: int = Field(default=800, gt=0)
+    data_classification: LLMDataClassification = (
+        LLMDataClassification.PRIVATE
+    )
 
 
 class LLMResponse(BaseModel):
@@ -58,6 +68,10 @@ class LLMProviderError(Exception):
 
 
 class LLMConfigurationError(LLMProviderError):
+    pass
+
+
+class LLMPrivacyRoutingError(LLMProviderError):
     pass
 
 
@@ -113,7 +127,18 @@ class OpenAICompatibleLLMProvider:
                 retryable=False,
             )
 
-        models = self._candidate_models()
+        models = self._candidate_models(request=request)
+
+        if not models:
+            raise LLMPrivacyRoutingError(
+                "No configured LLM model is eligible for this request's "
+                "data classification.",
+                code="llm_privacy_route_unavailable",
+                provider=self.settings.llm_provider,
+                model=self.settings.llm_model,
+                retryable=False,
+            )
+
         last_error: LLMProviderError | None = None
 
         for model_index, model in enumerate(models):
@@ -134,6 +159,9 @@ class OpenAICompatibleLLMProvider:
                     extra={
                         "provider": error.provider,
                         "model": error.model,
+                        "data_classification": (
+                            request.data_classification.value
+                        ),
                         "error_code": error.code,
                         "status_code": error.status_code,
                     },
@@ -336,18 +364,47 @@ class OpenAICompatibleLLMProvider:
             raw_response=payload,
         )
 
-    def _candidate_models(self) -> list[str]:
+    def _candidate_models(self, *, request: LLMRequest) -> list[str]:
         models: list[str] = []
+        restricted_models = {
+            self._normalize_model_name(model)
+            for model in self.settings.llm_public_only_models
+            if model.strip()
+        }
 
         for model in [
             self.settings.llm_model,
             *self.settings.llm_fallback_models,
         ]:
             normalized = model.strip()
-            if normalized and normalized not in models:
-                models.append(normalized)
+            if not normalized or normalized in models:
+                continue
+
+            if (
+                request.data_classification
+                != LLMDataClassification.PUBLIC
+                and self._normalize_model_name(normalized)
+                in restricted_models
+            ):
+                logger.info(
+                    "Skipping privacy-ineligible LLM model",
+                    extra={
+                        "provider": self.settings.llm_provider,
+                        "model": normalized,
+                        "data_classification": (
+                            request.data_classification.value
+                        ),
+                    },
+                )
+                continue
+
+            models.append(normalized)
 
         return models
+
+    @staticmethod
+    def _normalize_model_name(model: str) -> str:
+        return model.strip().removesuffix(":free")
 
     def _request_error(
         self,

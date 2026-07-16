@@ -66,6 +66,9 @@ class Settings(BaseSettings):
     llm_fallback_models: Annotated[list[str], NoDecode] = Field(
         default_factory=list
     )
+    llm_public_only_models: Annotated[list[str], NoDecode] = Field(
+        default_factory=list
+    )
     llm_request_timeout_seconds: float = Field(
         default=60.0,
         ge=5.0,
@@ -162,9 +165,13 @@ class Settings(BaseSettings):
 
         return value
 
-    @field_validator("llm_fallback_models", mode="before")
+    @field_validator(
+        "llm_fallback_models",
+        "llm_public_only_models",
+        mode="before",
+    )
     @classmethod
-    def parse_llm_fallback_models(
+    def parse_llm_model_lists(
         cls,
         value: str | list[str],
     ) -> list[str]:
@@ -191,6 +198,32 @@ class Settings(BaseSettings):
         ):
             raise ValueError(
                 "Production requires a unique JWT_SECRET_KEY"
+            )
+
+        configured_models = {
+            model.strip().removesuffix(":free")
+            for model in [
+                self.llm_model,
+                *self.llm_fallback_models,
+            ]
+            if model.strip()
+        }
+        public_only_models = {
+            model.strip().removesuffix(":free")
+            for model in self.llm_public_only_models
+            if model.strip()
+        }
+        unknown_public_only_models = (
+            public_only_models - configured_models
+        )
+
+        if unknown_public_only_models:
+            unknown_models = ", ".join(
+                sorted(unknown_public_only_models)
+            )
+            raise ValueError(
+                "llm_public_only_models must also be configured as the "
+                f"primary or a fallback model: {unknown_models}"
             )
 
         return self
