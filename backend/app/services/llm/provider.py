@@ -239,15 +239,7 @@ class OpenAICompatibleLLMProvider:
                     "Authorization": f"Bearer {self.settings.llm_api_key}",
                     "Content-Type": "application/json",
                 },
-                json={
-                    "model": model,
-                    "messages": [
-                        message.model_dump()
-                        for message in request.messages
-                    ],
-                    "temperature": request.temperature,
-                    "max_tokens": request.max_tokens,
-                },
+                json=self._request_payload(request=request, model=model),
             )
         except httpx.TimeoutException as error:
             raise self._request_error(
@@ -297,6 +289,42 @@ class OpenAICompatibleLLMProvider:
             ) from error
 
         return response
+
+    def _request_payload(
+        self,
+        *,
+        request: LLMRequest,
+        model: str,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": [
+                message.model_dump() for message in request.messages
+            ],
+            "temperature": request.temperature,
+            "max_tokens": request.max_tokens,
+        }
+        provider_preferences = self._provider_preferences(request=request)
+
+        if provider_preferences:
+            payload["provider"] = provider_preferences
+
+        return payload
+
+    @staticmethod
+    def _provider_preferences(
+        *,
+        request: LLMRequest,
+    ) -> dict[str, Any]:
+        if request.data_classification == LLMDataClassification.PUBLIC:
+            return {}
+
+        preferences: dict[str, Any] = {"data_collection": "deny"}
+
+        if request.data_classification == LLMDataClassification.SENSITIVE:
+            preferences["zdr"] = True
+
+        return preferences
 
     def _parse_response(self, *, response: Any, model: str) -> LLMResponse:
         try:

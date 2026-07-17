@@ -180,6 +180,7 @@ def test_provider_sends_openai_compatible_request() -> None:
                 ],
                 "temperature": 0.2,
                 "max_tokens": 100,
+                "provider": {"data_collection": "deny"},
             },
         }
     ]
@@ -188,6 +189,45 @@ def test_provider_sends_openai_compatible_request() -> None:
     assert response.prompt_tokens == 10
     assert response.completion_tokens == 5
     assert response.total_tokens == 15
+
+
+def test_public_request_uses_normal_provider_routing() -> None:
+    client = RecordingHTTPClient()
+    provider = OpenAICompatibleLLMProvider(
+        settings=make_settings(),
+        client=client,
+    )
+
+    provider.chat(
+        LLMRequest(
+            messages=[LLMMessage(role="user", content="Public question")],
+            data_classification=LLMDataClassification.PUBLIC,
+        )
+    )
+
+    assert "provider" not in client.requests[0]["json"]
+
+
+def test_sensitive_request_requires_non_collection_and_zdr() -> None:
+    client = RecordingHTTPClient()
+    provider = OpenAICompatibleLLMProvider(
+        settings=make_settings(),
+        client=client,
+    )
+
+    provider.chat(
+        LLMRequest(
+            messages=[
+                LLMMessage(role="user", content="Sensitive information")
+            ],
+            data_classification=LLMDataClassification.SENSITIVE,
+        )
+    )
+
+    assert client.requests[0]["json"]["provider"] == {
+        "data_collection": "deny",
+        "zdr": True,
+    }
 
 
 def test_provider_retries_timeout_with_exponential_backoff() -> None:

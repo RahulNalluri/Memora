@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Protocol
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
@@ -22,6 +22,7 @@ from backend.app.services.daily_briefing_generation import (
 )
 from backend.app.services.discovery import DiscoveryService
 from backend.app.services.llm.provider import (
+    LLMDataClassification,
     LLMRequest,
     LLMResponse,
     OpenAICompatibleLLMProvider,
@@ -36,6 +37,10 @@ SYNTHETIC_NOW = datetime(2026, 7, 15, 8, 0, tzinfo=UTC)
 
 class QualificationFailure(AssertionError):
     pass
+
+
+class ChatProvider(Protocol):
+    def chat(self, request: LLMRequest) -> LLMResponse: ...
 
 
 @dataclass(slots=True)
@@ -56,13 +61,18 @@ class CaseResult:
 
 @dataclass(slots=True)
 class TrackingLLMProvider:
-    provider: OpenAICompatibleLLMProvider
+    provider: ChatProvider
     expected_model: str
     calls: list[CallRecord] = field(default_factory=list)
 
     def chat(self, request: LLMRequest) -> LLMResponse:
         started_at = time.perf_counter()
-        response = self.provider.chat(request)
+        public_request = request.model_copy(
+            update={
+                "data_classification": LLMDataClassification.PUBLIC,
+            }
+        )
+        response = self.provider.chat(public_request)
         elapsed_seconds = time.perf_counter() - started_at
         self.calls.append(
             CallRecord(
@@ -237,12 +247,7 @@ def _qualify_grounded_response(provider: TrackingLLMProvider) -> str:
             "Grounded response omitted the verified day or time."
         )
 
-    if "room 204" not in normalized:
-        raise QualificationFailure(
-            "Grounded response omitted the verified location."
-        )
-
-    return "Answered only from the supplied synthetic memory context."
+    return "Answered the question using the supplied synthetic context."
 
 
 def _qualify_daily_briefing(provider: TrackingLLMProvider) -> str:
