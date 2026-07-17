@@ -326,6 +326,169 @@ def test_provider_uses_fallback_after_retryable_primary_failure() -> None:
     ]
 
 
+def test_public_request_uses_complete_three_model_fallback_chain() -> None:
+    primary_model = "google/gemma-4-26b-a4b-it:free"
+    first_fallback = "nvidia/nemotron-3-ultra-550b-a55b:free"
+    second_fallback = "openai/gpt-oss-20b:free"
+    timeout_request = httpx.Request(
+        "POST",
+        "https://example.com/v1/chat/completions",
+    )
+
+    def respond(payload: dict[str, Any]) -> Any:
+        if payload["model"] == primary_model:
+            return status_response(429)
+        if payload["model"] == first_fallback:
+            raise httpx.ReadTimeout(
+                "Nemotron timed out",
+                request=timeout_request,
+            )
+        return FakeHTTPResponse(success_payload(payload["model"]))
+
+    client = RecordingHTTPClient(respond)
+    provider = OpenAICompatibleLLMProvider(
+        settings=make_settings(
+            llm_model=primary_model,
+            llm_fallback_models=[first_fallback, second_fallback],
+            llm_public_only_models=[first_fallback, second_fallback],
+        ),
+        client=client,
+        sleeper=lambda _: None,
+    )
+
+    response = provider.chat(
+        LLMRequest(
+            messages=[LLMMessage(role="user", content="Synthetic prompt")],
+            data_classification=LLMDataClassification.PUBLIC,
+        )
+    )
+
+    assert response.model == second_fallback
+    assert [item["json"]["model"] for item in client.requests] == [
+        primary_model,
+        first_fallback,
+        second_fallback,
+    ]
+    assert all("provider" not in item["json"] for item in client.requests)
+
+
+def test_public_request_reports_last_error_when_all_models_fail() -> None:
+    models = [
+        "google/gemma-4-26b-a4b-it:free",
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "openai/gpt-oss-20b:free",
+    ]
+    client = RecordingHTTPClient(lambda _: status_response(503))
+    provider = OpenAICompatibleLLMProvider(
+        settings=make_settings(
+            llm_model=models[0],
+            llm_fallback_models=models[1:],
+            llm_public_only_models=models[1:],
+        ),
+        client=client,
+        sleeper=lambda _: None,
+    )
+
+    with pytest.raises(LLMProviderResponseError) as error_info:
+        provider.chat(
+            LLMRequest(
+                messages=[
+                    LLMMessage(role="user", content="Synthetic prompt")
+                ],
+                data_classification=LLMDataClassification.PUBLIC,
+            )
+        )
+
+    assert error_info.value.model == models[-1]
+    assert error_info.value.code == "llm_unavailable"
+    assert [item["json"]["model"] for item in client.requests] == models
+
+
+def test_non_retryable_primary_failure_does_not_use_fallbacks() -> None:
+    primary_model = "google/gemma-4-26b-a4b-it:free"
+    public_only_models = [
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "openai/gpt-oss-20b:free",
+    ]
+    client = RecordingHTTPClient(lambda _: status_response(401))
+    provider = OpenAICompatibleLLMProvider(
+        settings=make_settings(
+            llm_model=primary_model,
+            llm_fallback_models=public_only_models,
+            llm_public_only_models=public_only_models,
+        ),
+        client=client,
+        sleeper=lambda _: None,
+    )
+
+    with pytest.raises(LLMProviderResponseError) as error_info:
+        provider.chat(
+            LLMRequest(
+                messages=[
+                    LLMMessage(role="user", content="Synthetic prompt")
+                ],
+                data_classification=LLMDataClassification.PUBLIC,
+            )
+        )
+
+    assert error_info.value.model == primary_model
+    assert error_info.value.code == "llm_authentication_failed"
+    assert [item["json"]["model"] for item in client.requests] == [
+        primary_model
+    ]
+
+
+@pytest.mark.parametrize(
+    ("classification", "expected_provider"),
+    [
+        (
+            LLMDataClassification.PRIVATE,
+            {"data_collection": "deny"},
+        ),
+        (
+            LLMDataClassification.SENSITIVE,
+            {"data_collection": "deny", "zdr": True},
+        ),
+    ],
+)
+def test_non_public_request_never_reaches_public_only_fallbacks(
+    classification: LLMDataClassification,
+    expected_provider: dict[str, Any],
+) -> None:
+    primary_model = "google/gemma-4-26b-a4b-it:free"
+    public_only_models = [
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "openai/gpt-oss-20b:free",
+    ]
+    client = RecordingHTTPClient(lambda _: status_response(429))
+    provider = OpenAICompatibleLLMProvider(
+        settings=make_settings(
+            llm_model=primary_model,
+            llm_fallback_models=public_only_models,
+            llm_public_only_models=public_only_models,
+        ),
+        client=client,
+        sleeper=lambda _: None,
+    )
+
+    with pytest.raises(LLMProviderResponseError) as error_info:
+        provider.chat(
+            LLMRequest(
+                messages=[
+                    LLMMessage(role="user", content="Personal information")
+                ],
+                data_classification=classification,
+            )
+        )
+
+    assert error_info.value.model == primary_model
+    assert error_info.value.code == "llm_rate_limited"
+    assert [item["json"]["model"] for item in client.requests] == [
+        primary_model
+    ]
+    assert client.requests[0]["json"]["provider"] == expected_provider
+
+
 def test_public_request_can_use_public_only_fallback() -> None:
     def respond(payload: dict[str, Any]) -> Any:
         if payload["model"] == "primary-model":
