@@ -55,6 +55,21 @@ class Settings(BaseSettings):
         ge=1,
         le=1000,
     )
+    task_notification_interval_minutes: int = Field(
+        default=60,
+        ge=1,
+        le=1440,
+    )
+    task_notification_batch_size: int = Field(
+        default=100,
+        ge=1,
+        le=1000,
+    )
+    task_notification_max_batches: int = Field(
+        default=100,
+        ge=1,
+        le=1000,
+    )
 
     chroma_persist_dir: str = "./chroma"
     upload_dir: str = "./uploads"

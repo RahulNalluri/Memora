@@ -1,9 +1,13 @@
-from datetime import datetime
+import logging
+from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
 from backend.app.db.models import Memory, Message, Task
+from backend.app.services.task_notification import TaskNotificationService
+
+logger = logging.getLogger(__name__)
 
 
 VALID_TASK_STATUSES = {"pending", "in_progress", "completed", "archived"}
@@ -35,9 +39,17 @@ class TaskSourceNotFoundError(TaskServiceError):
 
 
 class TaskService:
-    def __init__(self, db: Session) -> None:
+    def __init__(
+        self,
+        db: Session,
+        task_notification_service: TaskNotificationService | None = None,
+    ) -> None:
         self.db = db
         self.settings = get_settings()
+        self.task_notification_service = (
+            task_notification_service
+            or TaskNotificationService(db=db)
+        )
 
     def create_task(
         self,
@@ -68,7 +80,7 @@ class TaskService:
                 description=self._normalize_optional_text(description),
                 status="pending",
                 priority=normalized_priority,
-                due_date=due_date,
+                due_date=self._to_utc_naive(due_date),
                 category=self._normalize_optional_text(category),
                 source_message_id=source_message_id,
                 source_memory_id=source_memory_id,
@@ -78,6 +90,8 @@ class TaskService:
             self.db.add(task)
             self.db.commit()
             self.db.refresh(task)
+
+            self._schedule_deadline_notification(task)
 
             return task
         except Exception:
@@ -127,7 +141,9 @@ class TaskService:
         task.completed_at = self._utc_now()
         task.archived_at = None
 
-        return self._commit_task(task)
+        completed = self._commit_task(task)
+        self._archive_deadline_notifications(completed)
+        return completed
 
     def mark_pending(
         self,
@@ -140,7 +156,9 @@ class TaskService:
         task.completed_at = None
         task.archived_at = None
 
-        return self._commit_task(task)
+        pending = self._commit_task(task)
+        self._schedule_deadline_notification(pending)
+        return pending
 
     def archive_task(
         self,
@@ -152,7 +170,36 @@ class TaskService:
         task.status = "archived"
         task.archived_at = self._utc_now()
 
-        return self._commit_task(task)
+        archived = self._commit_task(task)
+        self._archive_deadline_notifications(archived)
+        return archived
+
+    def _schedule_deadline_notification(self, task: Task) -> None:
+        if task.due_date is None:
+            return
+
+        try:
+            self.task_notification_service.schedule_deadline_notification(
+                task_id=task.id,
+                user_id=task.user_id,
+            )
+        except Exception:
+            logger.exception(
+                "Failed to schedule task deadline notification",
+                extra={"task_id": task.id, "user_id": task.user_id},
+            )
+
+    def _archive_deadline_notifications(self, task: Task) -> None:
+        try:
+            self.task_notification_service.archive_pending_notifications(
+                task_id=task.id,
+                user_id=task.user_id,
+            )
+        except Exception:
+            logger.exception(
+                "Failed to archive task deadline notifications",
+                extra={"task_id": task.id, "user_id": task.user_id},
+            )
 
     def _commit_task(self, task: Task) -> Task:
         try:
@@ -245,3 +292,11 @@ class TaskService:
 
     def _utc_now(self) -> datetime:
         return datetime.utcnow()
+
+    def _to_utc_naive(
+        self,
+        value: datetime | None,
+    ) -> datetime | None:
+        if value is None or value.tzinfo is None:
+            return value
+        return value.astimezone(UTC).replace(tzinfo=None)

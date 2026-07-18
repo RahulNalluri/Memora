@@ -17,6 +17,9 @@ from backend.app.scheduler.jobs.habit_jobs import (
 from backend.app.scheduler.jobs.notification_jobs import (
     deliver_due_notifications_job,
 )
+from backend.app.scheduler.jobs.task_jobs import (
+    run_task_notification_job,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +27,7 @@ NOTIFICATION_DELIVERY_JOB_ID = "notification_delivery"
 HABIT_MAINTENANCE_JOB_ID = "habit_maintenance"
 BIRTHDAY_NOTIFICATION_JOB_ID = "birthday_notification"
 DAILY_BRIEFING_JOB_ID = "daily_briefing"
+TASK_NOTIFICATION_JOB_ID = "task_notification"
 
 
 def create_scheduler(
@@ -35,6 +39,9 @@ def create_scheduler(
     birthday_notification_interval_minutes: int = 60,
     birthday_notification_batch_size: int = 100,
     birthday_notification_max_batches: int = 100,
+    task_notification_interval_minutes: int = 60,
+    task_notification_batch_size: int = 100,
+    task_notification_max_batches: int = 100,
     daily_briefing_hour_utc: int = 1,
     daily_briefing_minute_utc: int = 30,
     daily_briefing_timezone: str = "Asia/Kolkata",
@@ -102,6 +109,22 @@ def create_scheduler(
                 1,
                 birthday_notification_max_batches,
             ),
+        },
+    )
+
+    scheduler.add_job(
+        run_task_notification_job,
+        trigger="interval",
+        minutes=max(1, task_notification_interval_minutes),
+        id=TASK_NOTIFICATION_JOB_ID,
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=300,
+        next_run_time=datetime.now(UTC),
+        kwargs={
+            "batch_size": max(1, task_notification_batch_size),
+            "max_batches": max(1, task_notification_max_batches),
         },
     )
 
