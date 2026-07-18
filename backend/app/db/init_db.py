@@ -7,6 +7,11 @@ from backend.app.db.session import engine
 
 
 def create_db_and_tables() -> None:
+    """Create tables for isolated tests and local smoke scripts.
+
+    Application databases must use ``alembic upgrade head`` so schema
+    changes are tracked and repeatable.
+    """
     Base.metadata.create_all(bind=engine)
 
 

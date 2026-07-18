@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     debug: bool = True
 
     database_url: str = "sqlite:///./data/memora.db"
+    database_pool_pre_ping: bool = True
+    database_pool_size: int = Field(default=5, ge=1, le=50)
+    database_max_overflow: int = Field(default=10, ge=0, le=100)
     default_user_id: int = 1
     default_timezone: str = "Asia/Kolkata"
 

@@ -1,0 +1,12 @@
+Memora database migrations
+
+Create a migration after changing SQLAlchemy models:
+
+    alembic revision --autogenerate -m "describe the schema change"
+
+Apply all migrations:
+
+    alembic upgrade head
+
+The database URL comes from DATABASE_URL. Tests and one-off commands may use
+ALEMBIC_DATABASE_URL to override it without changing application settings.
