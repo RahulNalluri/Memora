@@ -1,8 +1,10 @@
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 from pydantic import ValidationError
 
+from backend.app.core.datetime import INDIA_TIMEZONE
 from backend.app.schemas.task import TaskRead, TaskUpdateRequest
 
 
@@ -44,6 +46,36 @@ def test_task_read_accepts_task_data() -> None:
     assert task.status == "pending"
     assert task.priority == "high"
     assert task.task_metadata == {"due_text": "tomorrow"}
+    assert task.created_at == datetime(
+        2026, 6, 14, 15, 30, tzinfo=INDIA_TIMEZONE
+    )
+    assert task.updated_at == datetime(
+        2026, 6, 14, 15, 35, tzinfo=INDIA_TIMEZONE
+    )
+
+
+def test_task_read_converts_local_due_date_to_utc() -> None:
+    task = TaskRead(
+        id=1,
+        user_id=1,
+        title="Submit assignment",
+        status="pending",
+        priority="high",
+        due_date=datetime(
+            2026,
+            7,
+            18,
+            23,
+            0,
+            tzinfo=ZoneInfo("Asia/Kolkata"),
+        ),
+        created_at=datetime(2026, 7, 18, 10, 0),
+        updated_at=datetime(2026, 7, 18, 10, 0),
+    )
+
+    assert task.due_date == datetime(
+        2026, 7, 18, 23, 0, tzinfo=INDIA_TIMEZONE
+    )
 
 
 def test_task_read_rejects_invalid_status() -> None:

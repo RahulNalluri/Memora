@@ -4,6 +4,12 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from backend.app.core.datetime import (
+    INDIA_TIMEZONE,
+    to_india_time,
+    to_utc,
+)
+
 
 class NotificationStatus(StrEnum):
     PENDING = "pending"
@@ -76,6 +82,26 @@ class NotificationRead(BaseModel):
     updated_at: datetime
     notification_metadata: dict[str, Any] | None = None
 
+    @field_validator(
+        "scheduled_for",
+        "expires_at",
+        "delivered_at",
+        "read_at",
+        "archived_at",
+        "failed_at",
+        "last_attempted_at",
+        "created_at",
+        "updated_at",
+    )
+    @classmethod
+    def normalize_utc_datetimes(
+        cls,
+        value: datetime | None,
+    ) -> datetime | None:
+        if value is None:
+            return None
+        return to_india_time(value)
+
     @field_validator("title", "message")
     @classmethod
     def validate_required_text(cls, value: str) -> str:
@@ -114,6 +140,19 @@ class NotificationCreateRequest(BaseModel):
     source_birthday_id: int | None = None
     source_memory_id: int | None = None
     notification_metadata: dict[str, Any] | None = None
+
+    @field_validator(
+        "scheduled_for",
+        "expires_at",
+    )
+    @classmethod
+    def normalize_utc_datetimes(
+        cls,
+        value: datetime | None,
+    ) -> datetime | None:
+        if value is None:
+            return None
+        return to_utc(value, naive_timezone=INDIA_TIMEZONE)
 
     @field_validator("title", "message")
     @classmethod

@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 import pytest
 from pydantic import ValidationError
 
+from backend.app.core.datetime import INDIA_TIMEZONE, to_utc
 from backend.app.schemas.notification import (
     NotificationCreateRequest,
     NotificationListQuery,
@@ -68,8 +69,14 @@ def test_notification_create_request_accepts_valid_data() -> None:
     assert request.notification_type == "reminder"
     assert request.notification_channel == "browser"
     assert request.priority == "high"
-    assert request.scheduled_for == scheduled_for
-    assert request.expires_at == expires_at
+    assert request.scheduled_for == to_utc(
+        scheduled_for,
+        naive_timezone=INDIA_TIMEZONE,
+    )
+    assert request.expires_at == to_utc(
+        expires_at,
+        naive_timezone=INDIA_TIMEZONE,
+    )
     assert request.recipient == "browser-session-1"
     assert request.source_reminder_id == 10
     assert request.source_memory_id == 20
@@ -233,8 +240,18 @@ def test_notification_read_accepts_valid_data() -> None:
     assert notification.notification_channel == "browser"
     assert notification.status == "pending"
     assert notification.priority == "medium"
-    assert notification.scheduled_for == scheduled_for
-    assert notification.expires_at == expires_at
+    assert notification.scheduled_for == datetime(
+        2026, 6, 19, 23, 30, tzinfo=INDIA_TIMEZONE
+    )
+    assert notification.expires_at == datetime(
+        2026, 6, 20, 23, 30, tzinfo=INDIA_TIMEZONE
+    )
+    assert notification.created_at == datetime(
+        2026, 6, 19, 15, 30, tzinfo=INDIA_TIMEZONE
+    )
+    assert notification.updated_at == datetime(
+        2026, 6, 19, 15, 30, tzinfo=INDIA_TIMEZONE
+    )
     assert notification.delivery_attempts == 0
     assert notification.error_message is None
     assert notification.recipient == "browser-session-1"

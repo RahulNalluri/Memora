@@ -1,9 +1,10 @@
 import logging
-from datetime import UTC, datetime
+from datetime import datetime
 
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
+from backend.app.core.datetime import to_utc_naive, utc_now_naive
 from backend.app.db.models import Memory, Message, Task
 from backend.app.services.task_notification import TaskNotificationService
 
@@ -291,12 +292,12 @@ class TaskService:
                 )
 
     def _utc_now(self) -> datetime:
-        return datetime.utcnow()
+        return utc_now_naive()
 
     def _to_utc_naive(
         self,
         value: datetime | None,
     ) -> datetime | None:
-        if value is None or value.tzinfo is None:
-            return value
-        return value.astimezone(UTC).replace(tzinfo=None)
+        if value is None:
+            return None
+        return to_utc_naive(value)

@@ -4,6 +4,7 @@ from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.db.base import Base
+from backend.app.core.datetime import utc_now_naive
 
 
 class Reminder(Base):
@@ -18,11 +19,11 @@ class Reminder(Base):
     due_at: Mapped[datetime] = mapped_column(DateTime, index=True, nullable=False)
     source_message_id: Mapped[int | None] = mapped_column(ForeignKey("messages.id"), index=True)
     source_memory_id: Mapped[int | None] = mapped_column(ForeignKey("memories.id"), index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now_naive, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime,
-        default=datetime.utcnow,
-        onupdate=datetime.utcnow,
+        default=utc_now_naive,
+        onupdate=utc_now_naive,
         nullable=False,
     )
     completed_at: Mapped[datetime | None] = mapped_column(DateTime)

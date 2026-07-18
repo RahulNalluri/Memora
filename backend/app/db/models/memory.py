@@ -4,6 +4,7 @@ from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, JSON, Stri
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.db.base import Base
+from backend.app.core.datetime import utc_now_naive
 
 
 class Memory(Base):
@@ -20,11 +21,11 @@ class Memory(Base):
     confidence_score: Mapped[float | None] = mapped_column(Float)
     should_store: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now_naive, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime,
-        default=datetime.utcnow,
-        onupdate=datetime.utcnow,
+        default=utc_now_naive,
+        onupdate=utc_now_naive,
         nullable=False,
     )
     memory_metadata: Mapped[dict | None] = mapped_column(JSON)
@@ -44,7 +45,7 @@ class MemoryEntity(Base):
     entity_text: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
     entity_type: Mapped[str] = mapped_column(String(80), index=True, nullable=False)
     normalized_value: Mapped[str | None] = mapped_column(String(255), index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now_naive, nullable=False)
 
     memory = relationship("Memory", back_populates="entities")
 
@@ -56,6 +57,6 @@ class MemoryKeyword(Base):
     memory_id: Mapped[int] = mapped_column(ForeignKey("memories.id"), index=True, nullable=False)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
     keyword: Mapped[str] = mapped_column(String(120), index=True, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now_naive, nullable=False)
 
     memory = relationship("Memory", back_populates="keywords")

@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import create_engine
@@ -109,7 +110,12 @@ def test_create_reminder(db_session) -> None:
     assert reminder.note == "Weekend movie reminder"
     assert reminder.status == "pending"
     assert reminder.priority == "high"
-    assert reminder.due_at == due_at
+    assert reminder.due_at == (
+        due_at
+        .replace(tzinfo=ZoneInfo("Asia/Kolkata"))
+        .astimezone(UTC)
+        .replace(tzinfo=None)
+    )
     assert reminder.completed_at is None
     assert reminder.archived_at is None
     assert reminder.reminder_metadata == {"due_text": "this weekend"}

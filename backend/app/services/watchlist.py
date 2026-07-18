@@ -3,6 +3,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
+from backend.app.core.datetime import utc_now_naive
 from backend.app.db.models import Memory, Message, WatchlistItem
 
 
@@ -253,4 +254,4 @@ class WatchlistService:
                 )
 
     def _utc_now(self) -> datetime:
-        return datetime.utcnow()
+        return utc_now_naive()

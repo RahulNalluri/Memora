@@ -1,8 +1,9 @@
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from pydantic import ValidationError
 
+from backend.app.core.datetime import INDIA_TIMEZONE, to_utc
 from backend.app.schemas.reminder import (
     ReminderCreateRequest,
     ReminderListQuery,
@@ -41,7 +42,10 @@ def test_reminder_create_request_accepts_valid_data() -> None:
 
     assert request.title == "Watch Fight Club"
     assert request.note == "Weekend watch reminder"
-    assert request.due_at == due_at
+    assert request.due_at == to_utc(
+        due_at,
+        naive_timezone=INDIA_TIMEZONE,
+    )
     assert request.priority == "high"
     assert request.source_message_id == 10
     assert request.source_memory_id == 20
@@ -153,11 +157,13 @@ def test_reminder_read_accepts_reminder_data() -> None:
     assert reminder.note == "Weekend watch reminder"
     assert reminder.status == "pending"
     assert reminder.priority == "medium"
-    assert reminder.due_at == due_at.replace(tzinfo=UTC)
+    assert reminder.due_at == datetime(
+        2026, 6, 17, 0, 0, tzinfo=INDIA_TIMEZONE
+    )
     assert reminder.reminder_metadata == {"original_text": "this weekend"}
 
     serialized = reminder.model_dump(mode="json")
-    assert serialized["due_at"].endswith("Z")
+    assert serialized["due_at"].endswith("+05:30")
 
 
 def test_reminder_read_rejects_empty_title() -> None:

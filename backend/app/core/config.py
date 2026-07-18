@@ -19,7 +19,7 @@ class Settings(BaseSettings):
 
     database_url: str = "sqlite:///./data/memora.db"
     default_user_id: int = 1
-    default_timezone: str = "UTC"
+    default_timezone: str = "Asia/Kolkata"
 
     auth_required: bool = False
     jwt_secret_key: str = (

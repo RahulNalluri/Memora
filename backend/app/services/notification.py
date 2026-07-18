@@ -1,9 +1,10 @@
-from datetime import UTC, datetime
+from datetime import datetime
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
+from backend.app.core.datetime import to_utc_naive, utc_now_naive
 from backend.app.db.models import (
     Birthday,
     Habit,
@@ -121,10 +122,16 @@ class NotificationService:
         normalized_recipient = self._normalize_optional_text(
             recipient
         )
+        normalized_scheduled_for = self._normalize_datetime(
+            scheduled_for
+        )
+        normalized_expires_at = self._normalize_datetime(
+            expires_at
+        )
 
         self._validate_schedule_window(
-            scheduled_for=scheduled_for,
-            expires_at=expires_at,
+            scheduled_for=normalized_scheduled_for,
+            expires_at=normalized_expires_at,
         )
 
         self._ensure_sources_exist(
@@ -146,8 +153,8 @@ class NotificationService:
                 notification_channel=normalized_channel,
                 status="pending",
                 priority=normalized_priority,
-                scheduled_for=scheduled_for,
-                expires_at=expires_at,
+                scheduled_for=normalized_scheduled_for,
+                expires_at=normalized_expires_at,
                 recipient=normalized_recipient,
                 source_message_id=source_message_id,
                 source_reminder_id=source_reminder_id,
@@ -601,4 +608,12 @@ class NotificationService:
                 )
 
     def _utc_now(self) -> datetime:
-        return datetime.now(UTC).replace(tzinfo=None)
+        return utc_now_naive()
+
+    def _normalize_datetime(
+        self,
+        value: datetime | None,
+    ) -> datetime | None:
+        if value is None:
+            return None
+        return to_utc_naive(value)

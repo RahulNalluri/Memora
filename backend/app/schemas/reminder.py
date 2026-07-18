@@ -4,6 +4,12 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from backend.app.core.datetime import (
+    INDIA_TIMEZONE,
+    to_india_time,
+    to_utc,
+)
+
 
 class ReminderStatus(StrEnum):
     PENDING = "pending"
@@ -67,17 +73,14 @@ class ReminderRead(BaseModel):
         "archived_at",
     )
     @classmethod
-    def expose_timestamps_as_utc(
+    def expose_timestamps_as_india_time(
         cls,
         value: datetime | None,
     ) -> datetime | None:
         if value is None:
             return None
 
-        if value.tzinfo is None or value.utcoffset() is None:
-            return value.replace(tzinfo=UTC)
-
-        return value.astimezone(UTC)
+        return to_india_time(value)
 
 
 class ReminderCreateRequest(BaseModel):
@@ -119,16 +122,15 @@ class ReminderCreateRequest(BaseModel):
     @classmethod
     def validate_due_at_is_future(cls, value: datetime) -> datetime:
         now = datetime.now(UTC)
-
-        if value.tzinfo is None:
-            comparable_due_at = value.replace(tzinfo=UTC)
-        else:
-            comparable_due_at = value.astimezone(UTC)
+        comparable_due_at = to_utc(
+            value,
+            naive_timezone=INDIA_TIMEZONE,
+        )
 
         if comparable_due_at <= now:
             raise ValueError("Reminder due_at must be in the future.")
 
-        return value
+        return comparable_due_at
 
 
 class ReminderListQuery(BaseModel):

@@ -1,8 +1,15 @@
-from datetime import UTC, datetime
+from datetime import datetime
 
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
+from backend.app.core.datetime import (
+    INDIA_TIMEZONE,
+    to_utc,
+    to_utc_naive,
+    utc_now,
+    utc_now_naive,
+)
 from backend.app.db.models import Memory, Message, Reminder
 
 
@@ -125,6 +132,17 @@ class ReminderService:
             due_before=due_before,
         )
 
+        normalized_due_after = (
+            to_utc_naive(due_after, naive_timezone=INDIA_TIMEZONE)
+            if due_after is not None
+            else None
+        )
+        normalized_due_before = (
+            to_utc_naive(due_before, naive_timezone=INDIA_TIMEZONE)
+            if due_before is not None
+            else None
+        )
+
         query = self.db.query(Reminder).filter(Reminder.user_id == resolved_user_id)
 
         if status is not None:
@@ -137,11 +155,11 @@ class ReminderService:
             normalized_priority = self._normalize_priority(priority)
             query = query.filter(Reminder.priority == normalized_priority)
 
-        if due_after is not None:
-            query = query.filter(Reminder.due_at >= due_after)
+        if normalized_due_after is not None:
+            query = query.filter(Reminder.due_at >= normalized_due_after)
 
-        if due_before is not None:
-            query = query.filter(Reminder.due_at <= due_before)
+        if normalized_due_before is not None:
+            query = query.filter(Reminder.due_at <= normalized_due_before)
 
         return (
             query.order_by(
@@ -262,12 +280,11 @@ class ReminderService:
         return limit
 
     def _validate_due_at_is_future(self, due_at: datetime) -> None:
-        now = datetime.now(UTC)
-
-        if due_at.tzinfo is None:
-            comparable_due_at = due_at.replace(tzinfo=UTC)
-        else:
-            comparable_due_at = due_at.astimezone(UTC)
+        now = utc_now()
+        comparable_due_at = to_utc(
+            due_at,
+            naive_timezone=INDIA_TIMEZONE,
+        )
 
         if comparable_due_at <= now:
             raise InvalidReminderDueAtError("Reminder due_at must be in the future")
@@ -280,7 +297,16 @@ class ReminderService:
         if due_after is None or due_before is None:
             return
 
-        if due_after > due_before:
+        normalized_after = to_utc(
+            due_after,
+            naive_timezone=INDIA_TIMEZONE,
+        )
+        normalized_before = to_utc(
+            due_before,
+            naive_timezone=INDIA_TIMEZONE,
+        )
+
+        if normalized_after > normalized_before:
             raise InvalidReminderDateRangeError(
                 "Reminder due_after cannot be later than due_before"
             )
@@ -323,10 +349,10 @@ class ReminderService:
                 )
 
     def _utc_now(self) -> datetime:
-        return datetime.now(UTC).replace(tzinfo=None)
+        return utc_now_naive()
 
     def _to_utc_naive(self, value: datetime) -> datetime:
-        if value.tzinfo is None or value.utcoffset() is None:
-            return value
-
-        return value.astimezone(UTC).replace(tzinfo=None)
+        return to_utc_naive(
+            value,
+            naive_timezone=INDIA_TIMEZONE,
+        )
