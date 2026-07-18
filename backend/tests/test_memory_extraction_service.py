@@ -293,6 +293,48 @@ def make_document_upload_discovery_result() -> DiscoveryResult:
     )
 
 
+def make_task_discovery_result() -> DiscoveryResult:
+    return DiscoveryResult(
+        primary_intent="create_task",
+        memory_candidate=True,
+        memory_type="task",
+        importance_score=8,
+        requires_retrieval=False,
+        retrieval_targets=[],
+        requires_llm_response=True,
+        requires_action=True,
+        action_type="create_task",
+        entities=["project", "20th July"],
+        keywords=["task", "project"],
+        sensitive_data_detected=False,
+        sensitive_data_types=[],
+        should_store=True,
+        reasoning="User wants to create a task.",
+    )
+
+
+def test_memory_extraction_deterministically_extracts_task_and_due_date() -> None:
+    provider = FakeLLMProvider(content="")
+    service = MemoryExtractionService(llm_provider=provider)
+
+    result = service.extract(
+        user_message=(
+            "create a task to complete the project by 20th july this month"
+        ),
+        discovery_result=make_task_discovery_result(),
+        current_datetime=datetime(2026, 7, 18, 10, 0, 0),
+    )
+
+    assert provider.last_request is None
+    assert result.memory_type == "task"
+    assert result.intent == "create_task"
+    assert result.metadata["title"] == "Complete the project"
+    assert result.metadata["due_text"] == "20th july"
+    assert result.metadata["due_date"] == "2026-07-20T23:59:00"
+    assert result.metadata["priority_hint"] == "medium"
+    assert result.keywords == ["task", "complete", "project"]
+
+
 def test_memory_extraction_deterministically_extracts_birthday() -> None:
     service = MemoryExtractionService(llm_provider=FakeLLMProvider(content=""))
 

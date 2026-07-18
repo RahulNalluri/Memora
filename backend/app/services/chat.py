@@ -6,6 +6,15 @@ from backend.app.schemas.chat import ChatRequest, ChatResponse
 from backend.app.schemas.discovery import DiscoveryResult
 from backend.app.schemas.document import DocumentSearchQuery
 from backend.app.schemas.memory_extraction import MemoryExtractionResult
+from backend.app.services.action_messages import (
+    BIRTHDAY_SAVED_MESSAGE,
+    DOCUMENT_SAVED_MESSAGE,
+    HABIT_ADDED_MESSAGE,
+    REMINDER_SCHEDULED_MESSAGE,
+    TASK_ADDED_MESSAGE,
+    WATCHLIST_ADDED_MESSAGE,
+    document_found_message,
+)
 from backend.app.services.birthday import (
     BirthdayService,
     DuplicateBirthdayError,
@@ -226,27 +235,27 @@ class ChatService:
 
         if habit_clarification_question is not None:
             assistant_response = habit_clarification_question
+        elif created_task_id is not None:
+            assistant_response = TASK_ADDED_MESSAGE
+        elif created_watchlist_item_id is not None:
+            assistant_response = WATCHLIST_ADDED_MESSAGE
+        elif created_reminder_id is not None:
+            assistant_response = REMINDER_SCHEDULED_MESSAGE
         elif created_habit_id is not None:
-            assistant_response = (
-                "Your habit has been created successfully."
-            )
+            assistant_response = HABIT_ADDED_MESSAGE
         elif created_birthday_id is not None:
-            assistant_response = (
-                "Birthday saved successfully."
-            )
+            assistant_response = BIRTHDAY_SAVED_MESSAGE
         elif birthday_action_message is not None:
             assistant_response = birthday_action_message
         elif created_document_id is not None:
-            assistant_response = (
-                "Document saved successfully. You can ask me for it whenever you need it."
-            )
+            assistant_response = DOCUMENT_SAVED_MESSAGE
         elif document_action_message is not None:
             assistant_response = document_action_message
         elif document_list_response is not None:
             assistant_response = document_list_response
         elif returned_document is not None:
-            assistant_response = (
-                f"Here is your document: {returned_document.document.title}."
+            assistant_response = document_found_message(
+                returned_document.document.title
             )
         elif discovery.primary_intent == "document_question":
             assistant_response = (
@@ -428,6 +437,7 @@ class ChatService:
                 key="priority_hint",
                 default="medium",
             ),
+            due_date=self._task_due_date(extraction),
             source_message_id=source_message_id,
             source_memory_id=source_memory_id,
             task_metadata=(
@@ -439,6 +449,30 @@ class ChatService:
         )
 
         return task.id
+
+    def _task_due_date(
+        self,
+        extraction: MemoryExtractionResult | None,
+    ) -> datetime | None:
+        if extraction is None:
+            return None
+
+        value = extraction.metadata.get("due_date")
+
+        if isinstance(value, datetime):
+            return self._normalize_datetime(value)
+
+        if not isinstance(value, str) or not value.strip():
+            return None
+
+        try:
+            parsed = datetime.fromisoformat(
+                value.strip().replace("Z", "+00:00")
+            )
+        except ValueError:
+            return None
+
+        return self._normalize_datetime(parsed)
 
     def _create_watchlist_item_if_needed(
         self,
@@ -1080,18 +1114,80 @@ class ChatService:
         )
 
         if title:
-            return title
+            return self._clean_task_title(
+                title=title,
+                extraction=extraction,
+            )
 
-        return self._summary_to_title(
-            summary=extraction.summary,
-            prefixes=[
-                "User needs to ",
-                "User has to ",
-                "User wants to ",
-                "User should ",
-            ],
-            fallback="New task",
+        return self._clean_task_title(
+            title=self._summary_to_title(
+                summary=extraction.summary,
+                prefixes=[
+                    "User needs to ",
+                    "User has to ",
+                    "User wants to ",
+                    "User should ",
+                ],
+                fallback="New task",
+            ),
+            extraction=extraction,
         )
+
+    def _clean_task_title(
+        self,
+        *,
+        title: str,
+        extraction: MemoryExtractionResult,
+    ) -> str:
+        cleaned = " ".join(title.strip().split()).strip(" .,-")
+        cleaned = re.sub(
+            r"^(?:please\s+)?(?:create|add|make|set)\s+"
+            r"(?:(?:me\s+)?(?:a|an)\s+)?(?:new\s+)?task\s+"
+            r"(?:to|for)\s+",
+            "",
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+        cleaned = re.sub(
+            r"^(?:please\s+)?(?:create|add|make|set)\s+"
+            r"(?:(?:me\s+)?(?:a|an)\s+)?",
+            "",
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+
+        due_text = self._metadata_value(
+            extraction=extraction,
+            key="due_text",
+            default="",
+        )
+        if due_text:
+            cleaned = re.sub(
+                rf"\s+(?:for|by|on|at)?\s*{re.escape(due_text)}$",
+                "",
+                cleaned,
+                flags=re.IGNORECASE,
+            )
+
+        cleaned = re.sub(
+            r"\s+(?:today|tomorrow|tonight)"
+            r"(?:\s+at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?)?$",
+            "",
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+        cleaned = re.sub(
+            r"\s+task(?:\s+(?:for|by|on)\s+.+)?$",
+            "",
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+        cleaned = cleaned.strip(" .,-")
+
+        if not cleaned:
+            return "New task"
+
+        return f"{cleaned[0].upper()}{cleaned[1:]}"[:120]
 
     def _watchlist_title(
         self,

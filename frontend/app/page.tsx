@@ -333,6 +333,7 @@ const API_BASE_URL =
 
 const DEFAULT_TIMEZONE = "Asia/Kolkata";
 const API_REQUEST_TIMEOUT_MS = 30000;
+const CHAT_REQUEST_TIMEOUT_MS = 65000;
 const DOCUMENT_UPLOAD_TIMEOUT_MS = 180000;
 
 const modules: Array<{ label: ModuleLabel; icon: IconType }> = [
@@ -599,11 +600,15 @@ function ChatHome({
     setError(null);
 
     try {
-      const response = await apiPost<ChatApiResponse>("/chat", {
-        message: cleanedMessage,
-        conversation_id: conversationId,
-        user_id: 1
-      });
+      const response = await apiPost<ChatApiResponse>(
+        "/chat",
+        {
+          message: cleanedMessage,
+          conversation_id: conversationId,
+          user_id: 1
+        },
+        CHAT_REQUEST_TIMEOUT_MS
+      );
 
       setConversationId(response.conversation_id);
       setMessages((currentMessages) => [
@@ -722,18 +727,12 @@ function ChatHome({
               ))}
               {sending ? (
                 <div className="flex justify-start">
-                  <div className="inline-flex items-center gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--text-muted)] shadow-surface">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Memora is thinking
-                  </div>
+                  <ChatActivityIndicator label="Memora is responding" />
                 </div>
               ) : null}
               {uploading ? (
                 <div className="flex justify-start">
-                  <div className="inline-flex items-center gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--text-muted)] shadow-surface">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Saving your document
-                  </div>
+                  <ChatActivityIndicator label="Memora is saving the document" />
                 </div>
               ) : null}
             </div>
@@ -758,6 +757,21 @@ function ChatHome({
         </div>
       </section>
     </>
+  );
+}
+
+function ChatActivityIndicator({ label }: { label: string }) {
+  return (
+    <div
+      role="status"
+      aria-label={label}
+      className="inline-flex h-11 items-center gap-1.5 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] px-4 shadow-surface"
+    >
+      <span className="memora-typing-dot" />
+      <span className="memora-typing-dot" />
+      <span className="memora-typing-dot" />
+      <span className="sr-only">{label}</span>
+    </div>
   );
 }
 
@@ -2150,6 +2164,8 @@ function TaskCard({
   ) => Promise<void>;
 }) {
   const completed = task.status === "completed";
+  const displayTitle = compactTaskTitle(task.title);
+  const showDescription = shouldShowTaskDescription(task.description);
 
   return (
     <article className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-4">
@@ -2185,9 +2201,9 @@ function TaskCard({
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
               <h3 className="truncate text-base font-semibold text-[var(--text-strong)]">
-                {task.title}
+                {displayTitle}
               </h3>
-              {task.description ? (
+              {showDescription ? (
                 <p className="mt-1 line-clamp-2 text-sm leading-6 text-[var(--text-secondary)]">
                   {task.description}
                 </p>
@@ -2211,13 +2227,48 @@ function TaskCard({
   );
 }
 
+function compactTaskTitle(value: string): string {
+  let title = value.trim().replace(/\s+/g, " ");
+
+  title = title.replace(
+    /^(?:please\s+)?(?:create|add|make|set)\s+(?:(?:me\s+)?(?:a|an)\s+)?(?:new\s+)?task\s+(?:to|for)\s+/i,
+    ""
+  );
+  title = title.replace(
+    /^(?:please\s+)?(?:create|add|make|set)\s+(?:(?:me\s+)?(?:a|an)\s+)?/i,
+    ""
+  );
+  title = title.replace(
+    /\s+(?:today|tomorrow|tonight)(?:\s+at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?)?$/i,
+    ""
+  );
+  title = title.replace(/\s+task(?:\s+(?:for|by|on)\s+.+)?$/i, "");
+  title = title.trim().replace(/[.,-]+$/, "");
+
+  if (!title) {
+    return "Task";
+  }
+
+  return `${title.charAt(0).toUpperCase()}${title.slice(1)}`;
+}
+
+function shouldShowTaskDescription(
+  description: string | null | undefined
+): description is string {
+  if (!description?.trim()) {
+    return false;
+  }
+
+  return !/^User\s+(?:wants|needs|has|should)\b/i.test(description.trim());
+}
+
 function PriorityTaskRow({ task }: { task: TaskRead }) {
   return (
     <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold text-[var(--text-strong)]">
-            {task.title}
+            {compactTaskTitle(task.title)}
           </p>
           <p className="mt-1 text-xs capitalize text-[var(--text-muted)]">
             {task.priority} priority
@@ -3708,7 +3759,8 @@ async function apiGet<T>(path: string): Promise<T> {
 
 async function apiPost<T = unknown>(
   path: string,
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  timeoutMs: number = API_REQUEST_TIMEOUT_MS,
 ): Promise<T> {
   const response = await apiFetch(path, {
     method: "POST",
@@ -3717,7 +3769,7 @@ async function apiPost<T = unknown>(
       "Content-Type": "application/json"
     },
     body: JSON.stringify(body)
-  });
+  }, timeoutMs);
 
   return parseApiResponse<T>(response);
 }

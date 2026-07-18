@@ -368,6 +368,7 @@ class FakeTaskService:
         self.last_title = None
         self.last_description = None
         self.last_priority = None
+        self.last_due_date = None
         self.last_source_message_id = None
         self.last_source_memory_id = None
         self.last_task_metadata = None
@@ -388,6 +389,7 @@ class FakeTaskService:
         self.last_title = title
         self.last_description = description
         self.last_priority = priority
+        self.last_due_date = due_date
         self.last_source_message_id = source_message_id
         self.last_source_memory_id = source_memory_id
         self.last_task_metadata = task_metadata
@@ -452,7 +454,7 @@ def test_chat_service_creates_task_when_discovery_intent_is_create_task() -> Non
         memory_service=memory_service,
         retrieval_service=FakeRetrievalService(),
         context_builder=FakeContextBuilder(),
-        response_generation_service=FakeResponseGenerationService(),
+        response_generation_service=FailingResponseGenerationService(),
         task_service=task_service,
         memory_indexing_service=memory_indexing_service,
     )
@@ -467,6 +469,7 @@ def test_chat_service_creates_task_when_discovery_intent_is_create_task() -> Non
 
     assert response.saved_memory_id == 20
     assert response.created_task_id == 30
+    assert response.assistant_response == "Task added."
     assert response.created_watchlist_item_id is None
     assert response.created_reminder_id is None
     assert response.created_notification_id is None
@@ -474,6 +477,7 @@ def test_chat_service_creates_task_when_discovery_intent_is_create_task() -> Non
     assert task_service.last_title == "Submit assignment"
     assert task_service.last_description == "User needs to submit an assignment tomorrow."
     assert task_service.last_priority == "high"
+    assert task_service.last_due_date is None
     assert task_service.last_source_message_id == 10
     assert task_service.last_source_memory_id == 20
     assert task_service.last_task_metadata == {
@@ -488,6 +492,92 @@ def test_chat_service_creates_task_when_discovery_intent_is_create_task() -> Non
     assert assistant_metadata["saved_memory_id"] == 20
     assert assistant_metadata["created_reminder_id"] is None
     assert assistant_metadata["created_notification_id"] is None
+
+
+def test_chat_service_shortens_command_style_task_title() -> None:
+    extraction = make_task_extraction().model_copy(
+        update={
+            "summary": (
+                "User wants to create a task to submit the assessment "
+                "tomorrow at 12 pm."
+            ),
+            "metadata": {
+                "title": (
+                    "create a task to submit the assessment tomorrow "
+                    "at 12 pm"
+                ),
+                "due_text": "tomorrow at 12 pm",
+                "priority_hint": "medium",
+            },
+        }
+    )
+    task_service = FakeTaskService()
+    service = ChatService(
+        conversation_service=FakeConversationService(),
+        discovery_service=FakeDiscoveryService(
+            discovery=make_task_discovery()
+        ),
+        memory_extraction_service=FakeMemoryExtractionServiceWithResult(
+            extraction=extraction
+        ),
+        memory_service=FakeMemoryServiceWithSave(),
+        retrieval_service=FakeRetrievalService(),
+        context_builder=FakeContextBuilder(),
+        response_generation_service=FailingResponseGenerationService(),
+        task_service=task_service,
+    )
+
+    service.handle_message(
+        request=ChatRequest(
+            message=(
+                "create a task to submit the assessment tomorrow at "
+                "12 pm"
+            ),
+            user_id=1,
+        ),
+        current_datetime=datetime(2026, 7, 18, 10, 0, 0),
+    )
+
+    assert task_service.last_title == "Submit the assessment"
+
+
+def test_chat_service_passes_extracted_task_due_date() -> None:
+    due_date = datetime(2026, 7, 20, 23, 59, 0)
+    extraction = make_task_extraction().model_copy(
+        update={
+            "metadata": {
+                "title": "Complete the project",
+                "due_text": "20th july",
+                "due_date": due_date.isoformat(),
+                "priority_hint": "medium",
+            }
+        }
+    )
+    task_service = FakeTaskService()
+    service = ChatService(
+        conversation_service=FakeConversationService(),
+        discovery_service=FakeDiscoveryService(
+            discovery=make_task_discovery()
+        ),
+        memory_extraction_service=FakeMemoryExtractionServiceWithResult(
+            extraction=extraction
+        ),
+        memory_service=FakeMemoryServiceWithSave(),
+        retrieval_service=FakeRetrievalService(),
+        context_builder=FakeContextBuilder(),
+        response_generation_service=FailingResponseGenerationService(),
+        task_service=task_service,
+    )
+
+    service.handle_message(
+        request=ChatRequest(
+            message="Complete the project by 20th July.",
+            user_id=1,
+        ),
+        current_datetime=datetime(2026, 7, 18, 10, 0, 0),
+    )
+
+    assert task_service.last_due_date == due_date
 
 
 class FakeWatchlistItem:
@@ -590,7 +680,7 @@ def test_chat_service_creates_watchlist_item_when_discovery_intent_is_create_wat
         memory_service=memory_service,
         retrieval_service=FakeRetrievalService(),
         context_builder=FakeContextBuilder(),
-        response_generation_service=FakeResponseGenerationService(),
+        response_generation_service=FailingResponseGenerationService(),
         watchlist_service=watchlist_service,
         memory_indexing_service=memory_indexing_service,
     )
@@ -606,6 +696,7 @@ def test_chat_service_creates_watchlist_item_when_discovery_intent_is_create_wat
     assert response.saved_memory_id == 20
     assert response.created_task_id is None
     assert response.created_watchlist_item_id == 40
+    assert response.assistant_response == "Saved to your watchlist."
     assert response.created_reminder_id is None
     assert response.created_notification_id is None
 
@@ -794,7 +885,7 @@ def test_chat_service_creates_reminder_and_notification_when_discovery_intent_is
         memory_service=memory_service,
         retrieval_service=FakeRetrievalService(),
         context_builder=FakeContextBuilder(),
-        response_generation_service=FakeResponseGenerationService(),
+        response_generation_service=FailingResponseGenerationService(),
         reminder_service=reminder_service,
         notification_service=notification_service,
         memory_indexing_service=memory_indexing_service,
@@ -815,6 +906,7 @@ def test_chat_service_creates_reminder_and_notification_when_discovery_intent_is
     assert response.created_watchlist_item_id is None
     assert response.created_reminder_id == 50
     assert response.created_notification_id == 60
+    assert response.assistant_response == "Reminder scheduled."
 
     assert reminder_service.last_title == "Watch Fight Club"
     assert reminder_service.last_note == (
@@ -1022,7 +1114,7 @@ class FakeHabitChatActionService:
 class FailingResponseGenerationService:
     def generate_response(self, **kwargs):
         raise AssertionError(
-            "Response generation should not run for habit actions"
+            "Response generation should not run after a completed action"
         )
 
 
@@ -1114,9 +1206,7 @@ def test_chat_service_creates_habit_with_deterministic_response() -> None:
 
     assert response.created_habit_id == 70
     assert response.saved_memory_id == 20
-    assert response.assistant_response == (
-        "Your habit has been created successfully."
-    )
+    assert response.assistant_response == "Habit added and ready to track."
 
     assert len(habit_action_service.calls) == 1
     call = habit_action_service.calls[0]
@@ -1278,7 +1368,7 @@ def test_chat_service_creates_birthday_with_deterministic_response() -> None:
 
     assert response.saved_memory_id == 20
     assert response.created_birthday_id == 80
-    assert response.assistant_response == "Birthday saved successfully."
+    assert response.assistant_response == "Birthday saved."
 
     assert birthday_service.last_kwargs["name"] == "Anika"
     assert birthday_service.last_kwargs["birth_month"] == 7
@@ -1466,7 +1556,7 @@ def test_chat_service_saves_document_from_chat_attachment() -> None:
     assert response.saved_memory_id == 20
     assert response.created_document_id == 90
     assert response.assistant_response == (
-        "Document saved successfully. You can ask me for it whenever you need it."
+        "Document saved and ready to retrieve."
     )
 
     assert document_service.last_kwargs["title"] == "Rahul Aadhaar Card"

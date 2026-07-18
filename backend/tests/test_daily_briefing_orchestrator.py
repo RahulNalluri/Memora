@@ -109,6 +109,7 @@ def test_orchestrator_generates_briefing_and_notification(
     assert result.briefing.source_counts == {"tasks": 1}
     assert result.notification is not None
     assert result.notification.notification_type == "daily_briefing"
+    assert result.notification.title == "Daily briefing is ready"
     assert result.notification.message == (
         "Your daily briefing for 2026-06-25 is ready."
     )

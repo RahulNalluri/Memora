@@ -13,6 +13,9 @@ from backend.app.schemas.daily_briefing import (
     DailyBriefingSection,
     DailyBriefingStatus,
 )
+from backend.app.services.action_messages import (
+    DAILY_BRIEFING_READY_TITLE,
+)
 from backend.app.services.daily_briefing import DailyBriefingService
 from backend.app.services.daily_briefing_context import (
     DailyBriefingContextService,
@@ -165,7 +168,7 @@ class DailyBriefingOrchestratorService:
             )
 
             notification = self.notification_service.create_notification(
-                title="Your daily briefing is ready",
+                title=DAILY_BRIEFING_READY_TITLE,
                 message=(
                     f"Your daily briefing for "
                     f"{briefing_date.isoformat()} is ready."

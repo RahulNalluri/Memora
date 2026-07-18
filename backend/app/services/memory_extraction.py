@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from backend.app.prompts.loader import render_prompt
@@ -83,6 +83,33 @@ MONTH_NAME_TO_INT = {
     "dec": 12,
 }
 
+MONTH_TO_NUMBER = {
+    "january": 1,
+    "jan": 1,
+    "february": 2,
+    "feb": 2,
+    "march": 3,
+    "mar": 3,
+    "april": 4,
+    "apr": 4,
+    "may": 5,
+    "june": 6,
+    "jun": 6,
+    "july": 7,
+    "jul": 7,
+    "august": 8,
+    "aug": 8,
+    "september": 9,
+    "sep": 9,
+    "sept": 9,
+    "october": 10,
+    "oct": 10,
+    "november": 11,
+    "nov": 11,
+    "december": 12,
+    "dec": 12,
+}
+
 RELATIONSHIP_WORDS = {
     "brother",
     "cousin",
@@ -128,6 +155,7 @@ class MemoryExtractionService:
         deterministic_result = self._extract_deterministically(
             user_message=user_message,
             discovery_result=discovery_result,
+            current_datetime=current_datetime,
         )
 
         if deterministic_result is not None:
@@ -174,6 +202,7 @@ class MemoryExtractionService:
         *,
         user_message: str,
         discovery_result: DiscoveryResult,
+        current_datetime: datetime,
     ) -> MemoryExtractionResult | None:
         if (
             discovery_result.primary_intent == "create_birthday"
@@ -199,6 +228,32 @@ class MemoryExtractionService:
                 entities=self._birthday_entities(birthday_metadata),
                 keywords=self._birthday_keywords(birthday_metadata),
                 metadata=birthday_metadata,
+            )
+
+        if (
+            discovery_result.primary_intent == "create_task"
+            and discovery_result.memory_type == "task"
+        ):
+            task_metadata = self._extract_task_metadata(
+                user_message=user_message,
+                current_datetime=current_datetime,
+            )
+
+            if task_metadata is None:
+                return None
+
+            title = str(task_metadata["title"])
+            summary_title = f"{title[0].lower()}{title[1:]}"
+            return MemoryExtractionResult(
+                raw_input=user_message,
+                summary=f"User needs to {summary_title}.",
+                intent="create_task",
+                memory_type="task",
+                importance_score=max(discovery_result.importance_score, 7),
+                confidence_score=0.94,
+                entities=self._task_entities(task_metadata),
+                keywords=self._task_keywords(task_metadata),
+                metadata=task_metadata,
             )
 
         if (
@@ -241,6 +296,216 @@ class MemoryExtractionService:
             keywords=self._habit_keywords(metadata),
             metadata=metadata,
         )
+
+    def _extract_task_metadata(
+        self,
+        *,
+        user_message: str,
+        current_datetime: datetime,
+    ) -> dict[str, Any] | None:
+        title = self._extract_task_title(user_message)
+
+        if not title:
+            return None
+
+        due_text, due_date = self._extract_task_due_date(
+            user_message=user_message,
+            current_datetime=current_datetime,
+        )
+        normalized = self._normalize(user_message)
+        priority = "urgent" if "urgent" in normalized else "medium"
+
+        metadata: dict[str, Any] = {
+            "title": title,
+            "priority_hint": priority,
+        }
+
+        if due_text is not None:
+            metadata["due_text"] = due_text
+
+        if due_date is not None:
+            metadata["due_date"] = due_date.isoformat()
+
+        return metadata
+
+    def _extract_task_title(self, user_message: str) -> str | None:
+        title = " ".join(user_message.strip().split()).strip(" .,-")
+        title = re.sub(
+            r"^(?:please\s+)?(?:can\s+you\s+)?",
+            "",
+            title,
+            flags=re.IGNORECASE,
+        )
+        title = re.sub(
+            r"^(?:i\s+)?(?:need|have)\s+to\s+",
+            "",
+            title,
+            flags=re.IGNORECASE,
+        )
+        title = re.sub(
+            r"^(?:create|add|make|set)\s+"
+            r"(?:(?:me\s+)?(?:a|an)\s+)?(?:new\s+)?task\s*"
+            r"(?:to|for)?\s*",
+            "",
+            title,
+            flags=re.IGNORECASE,
+        )
+        title = re.sub(
+            r"^(?:create|add|make|set)\s+"
+            r"(?:(?:me\s+)?(?:a|an)\s+)?",
+            "",
+            title,
+            flags=re.IGNORECASE,
+        )
+        title = re.sub(
+            r"\s+(?:by|on|before)\s+"
+            r"(?:the\s+)?(?:\d{1,2}(?:st|nd|rd|th)?\s+)?"
+            r"(?:[a-z]+)(?:\s+\d{4})?"
+            r"(?:\s+this\s+month)?"
+            r"(?:\s+at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?)?$",
+            "",
+            title,
+            flags=re.IGNORECASE,
+        )
+        title = re.sub(
+            r"\s+(?:today|tomorrow|tonight)"
+            r"(?:\s+at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?)?$",
+            "",
+            title,
+            flags=re.IGNORECASE,
+        )
+        title = re.sub(
+            r"\s+task(?:\s+(?:for|by|on)\s+.+)?$",
+            "",
+            title,
+            flags=re.IGNORECASE,
+        ).strip(" .,-")
+
+        if not title:
+            return None
+
+        return f"{title[0].upper()}{title[1:]}"[:120]
+
+    def _extract_task_due_date(
+        self,
+        *,
+        user_message: str,
+        current_datetime: datetime,
+    ) -> tuple[str | None, datetime | None]:
+        normalized = self._normalize(user_message)
+        due_date: datetime | None = None
+        due_text: str | None = None
+
+        relative_match = re.search(
+            r"\b(today|tomorrow|tonight)\b",
+            normalized,
+        )
+        if relative_match:
+            due_text = relative_match.group(1)
+            day_offset = 1 if due_text == "tomorrow" else 0
+            due_date = current_datetime + timedelta(days=day_offset)
+        else:
+            date_match = re.search(
+                r"\b(?P<day>\d{1,2})(?:st|nd|rd|th)?\s+"
+                r"(?P<month>jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|"
+                r"apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|"
+                r"sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|"
+                r"dec(?:ember)?)(?:\s+(?P<year>\d{4}))?\b",
+                normalized,
+            )
+
+            if date_match:
+                day = int(date_match.group("day"))
+                month = MONTH_TO_NUMBER[date_match.group("month")]
+                year = int(date_match.group("year") or current_datetime.year)
+
+                try:
+                    due_date = current_datetime.replace(
+                        year=year,
+                        month=month,
+                        day=day,
+                    )
+                except ValueError:
+                    return None, None
+
+                if (
+                    date_match.group("year") is None
+                    and due_date.date() < current_datetime.date()
+                ):
+                    due_date = due_date.replace(year=year + 1)
+
+                due_text = date_match.group(0)
+
+        if due_date is None:
+            return None, None
+
+        time_match = re.search(
+            r"\bat\s+(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*"
+            r"(?P<period>am|pm)?\b",
+            normalized,
+        )
+        if time_match:
+            hour = int(time_match.group("hour"))
+            minute = int(time_match.group("minute") or 0)
+            period = time_match.group("period")
+
+            if minute > 59 or hour > (12 if period else 23):
+                return due_text, None
+
+            if period:
+                hour %= 12
+                if period == "pm":
+                    hour += 12
+
+            due_date = due_date.replace(
+                hour=hour,
+                minute=minute,
+                second=0,
+                microsecond=0,
+            )
+            due_text = f"{due_text} at {time_match.group(0)[3:].strip()}"
+        else:
+            due_date = due_date.replace(
+                hour=23,
+                minute=59,
+                second=0,
+                microsecond=0,
+            )
+
+        return due_text, due_date
+
+    def _task_entities(
+        self,
+        metadata: dict[str, Any],
+    ) -> list[dict[str, str]]:
+        entities = [
+            {
+                "text": str(metadata["title"]),
+                "type": "task",
+                "normalized_value": str(metadata["title"]).casefold(),
+            }
+        ]
+
+        if metadata.get("due_text"):
+            entities.append(
+                {
+                    "text": str(metadata["due_text"]),
+                    "type": "date",
+                    "normalized_value": str(metadata.get("due_date", "")),
+                }
+            )
+
+        return entities
+
+    def _task_keywords(self, metadata: dict[str, Any]) -> list[str]:
+        ignored = {"a", "an", "the", "to", "for", "task"}
+        keywords = ["task"]
+
+        for word in re.findall(r"[a-z0-9]+", str(metadata["title"]).casefold()):
+            if word not in ignored and word not in keywords:
+                keywords.append(word)
+
+        return keywords[:12]
 
     def _extract_birthday_metadata(
         self,
