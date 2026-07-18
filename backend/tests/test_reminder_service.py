@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import create_engine
@@ -113,6 +113,21 @@ def test_create_reminder(db_session) -> None:
     assert reminder.completed_at is None
     assert reminder.archived_at is None
     assert reminder.reminder_metadata == {"due_text": "this weekend"}
+
+
+def test_create_reminder_stores_aware_datetime_as_utc_naive(db_session) -> None:
+    service = ReminderService(db=db_session)
+    india_timezone = timezone(timedelta(hours=5, minutes=30))
+    due_at = datetime.now(india_timezone) + timedelta(days=1)
+    due_at = due_at.replace(hour=23, minute=0, second=0, microsecond=0)
+
+    reminder = service.create_reminder(
+        title="Watch FIFA finals",
+        due_at=due_at,
+    )
+
+    expected = due_at.astimezone(UTC).replace(tzinfo=None)
+    assert reminder.due_at == expected
 
 
 def test_create_reminder_can_link_to_source_message_and_memory(db_session) -> None:

@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from pydantic import ValidationError
@@ -153,8 +153,11 @@ def test_reminder_read_accepts_reminder_data() -> None:
     assert reminder.note == "Weekend watch reminder"
     assert reminder.status == "pending"
     assert reminder.priority == "medium"
-    assert reminder.due_at == due_at
+    assert reminder.due_at == due_at.replace(tzinfo=UTC)
     assert reminder.reminder_metadata == {"original_text": "this weekend"}
+
+    serialized = reminder.model_dump(mode="json")
+    assert serialized["due_at"].endswith("Z")
 
 
 def test_reminder_read_rejects_empty_title() -> None:

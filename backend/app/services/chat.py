@@ -112,6 +112,21 @@ class ChatService:
         conversation = self._get_or_create_conversation(
             request=request
         )
+        pending_reminder = self._latest_pending_reminder(
+            conversation_id=conversation.id,
+            user_id=request.user_id,
+        )
+        continuing_pending_reminder = (
+            pending_reminder is not None
+            and self._looks_like_reminder_schedule_answer(request.message)
+        )
+        effective_user_message = request.message
+
+        if continuing_pending_reminder:
+            effective_user_message = self._merge_pending_reminder_message(
+                pending_reminder=pending_reminder,
+                answer=request.message,
+            )
 
         user_message = self.conversation_service.save_message(
             conversation_id=conversation.id,
@@ -120,16 +135,25 @@ class ChatService:
             user_id=request.user_id,
         )
 
-        discovery = self.discovery_service.discover(
-            user_message=request.message,
-            current_datetime=current_datetime,
-        )
+        if continuing_pending_reminder:
+            discovery = self._pending_reminder_discovery()
+        else:
+            discovery = self.discovery_service.discover(
+                user_message=request.message,
+                current_datetime=current_datetime,
+            )
 
         extraction = self._extract_memory_if_needed(
-            user_message=request.message,
+            user_message=effective_user_message,
             discovery=discovery,
             current_datetime=current_datetime,
         )
+        if continuing_pending_reminder and extraction is not None:
+            extraction_metadata = dict(extraction.metadata or {})
+            extraction_metadata["title"] = pending_reminder["title"]
+            extraction = extraction.model_copy(
+                update={"metadata": extraction_metadata}
+            )
 
         saved_memory_id = self._save_and_index_memory_if_needed(
             extraction=extraction,
@@ -172,6 +196,13 @@ class ChatService:
                 source_message_id=user_message.id,
                 source_memory_id=saved_memory_id,
                 user_id=request.user_id,
+            )
+        )
+        reminder_clarification_question = (
+            self._reminder_clarification_question(
+                discovery=discovery,
+                extraction=extraction,
+                created_reminder_id=created_reminder_id,
             )
         )
 
@@ -235,6 +266,8 @@ class ChatService:
 
         if habit_clarification_question is not None:
             assistant_response = habit_clarification_question
+        elif reminder_clarification_question is not None:
+            assistant_response = reminder_clarification_question
         elif created_task_id is not None:
             assistant_response = TASK_ADDED_MESSAGE
         elif created_watchlist_item_id is not None:
@@ -280,6 +313,19 @@ class ChatService:
             "created_habit_id": created_habit_id,
             "created_birthday_id": created_birthday_id,
         }
+
+        if reminder_clarification_question is not None and extraction is not None:
+            assistant_message_metadata["pending_reminder"] = {
+                "original_request": effective_user_message,
+                "title": self._metadata_value(
+                    extraction=extraction,
+                    key="title",
+                    default="Reminder",
+                ),
+                "missing_fields": list(
+                    extraction.metadata.get("missing_fields", [])
+                ),
+            }
 
         if created_document_id is not None:
             assistant_message_metadata["created_document_id"] = (
@@ -397,6 +443,12 @@ class ChatService:
         if extraction is None:
             return None
 
+        if (
+            extraction.intent == "create_reminder"
+            and extraction.metadata.get("reminder_creation_ready") is False
+        ):
+            return None
+
         memory = self.memory_service.save_memory(
             extraction=extraction,
             source_message_id=source_message_id,
@@ -449,6 +501,27 @@ class ChatService:
         )
 
         return task.id
+
+    def _reminder_clarification_question(
+        self,
+        *,
+        discovery: DiscoveryResult,
+        extraction: MemoryExtractionResult | None,
+        created_reminder_id: int | None,
+    ) -> str | None:
+        if (
+            discovery.primary_intent != "create_reminder"
+            or created_reminder_id is not None
+            or extraction is None
+        ):
+            return None
+
+        value = extraction.metadata.get("clarification_question")
+
+        if not isinstance(value, str) or not value.strip():
+            return "When should I remind you?"
+
+        return value.strip()
 
     def _task_due_date(
         self,
@@ -805,7 +878,6 @@ class ChatService:
             user_message=user_message,
             current_datetime=current_datetime,
         )
-
         documents = self.document_service.list_documents(
             query=DocumentSearchQuery(
                 status="active",
@@ -834,6 +906,102 @@ class ChatService:
             lines.append("Showing the latest 20 documents.")
 
         return "\n".join(lines)
+
+    def _latest_pending_reminder(
+        self,
+        *,
+        conversation_id: int,
+        user_id: int,
+    ) -> dict[str, Any] | None:
+        messages = self.conversation_service.list_messages(
+            conversation_id=conversation_id,
+            user_id=user_id,
+        )
+
+        for message in reversed(messages):
+            if message.role != "assistant":
+                continue
+
+            metadata = message.message_metadata or {}
+            pending = metadata.get("pending_reminder")
+
+            if not isinstance(pending, dict):
+                return None
+
+            original_request = pending.get("original_request")
+            title = pending.get("title")
+
+            if not isinstance(original_request, str) or not original_request.strip():
+                return None
+
+            if not isinstance(title, str) or not title.strip():
+                return None
+
+            return {
+                "original_request": original_request.strip(),
+                "title": title.strip(),
+            }
+
+        return None
+
+    def _looks_like_reminder_schedule_answer(self, message: str) -> bool:
+        normalized = " ".join(message.casefold().split())
+        return bool(
+            re.search(
+                r"\b(?:today|tomorrow|tonight|morning|afternoon|"
+                r"evening|night|noon|midnight)\b",
+                normalized,
+            )
+            or re.search(
+                r"\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b",
+                normalized,
+            )
+            or re.search(
+                r"\b\d{1,2}(?:st|nd|rd|th)?\s+"
+                r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|"
+                r"may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|"
+                r"sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|"
+                r"dec(?:ember)?)\b",
+                normalized,
+            )
+        )
+
+    def _merge_pending_reminder_message(
+        self,
+        *,
+        pending_reminder: dict[str, Any],
+        answer: str,
+    ) -> str:
+        original = str(pending_reminder["original_request"]).strip()
+        cleaned_answer = " ".join(answer.strip().split())
+
+        if re.fullmatch(
+            r"\d{1,2}(?::\d{2})?\s*(?:am|pm)",
+            cleaned_answer,
+            flags=re.IGNORECASE,
+        ):
+            cleaned_answer = f"at {cleaned_answer}"
+
+        return f"{original} {cleaned_answer}".strip()
+
+    def _pending_reminder_discovery(self) -> DiscoveryResult:
+        return DiscoveryResult(
+            primary_intent="create_reminder",
+            memory_candidate=True,
+            memory_type="reminder",
+            importance_score=8,
+            requires_retrieval=False,
+            retrieval_targets=[],
+            requires_llm_response=True,
+            requires_action=True,
+            action_type="create_reminder",
+            entities=[],
+            keywords=["reminder"],
+            sensitive_data_detected=False,
+            sensitive_data_types=[],
+            should_store=True,
+            reasoning="User is completing a pending reminder schedule.",
+        )
 
     def _is_document_list_request(self, user_message: str) -> bool:
         normalized = user_message.casefold()
@@ -1041,6 +1209,12 @@ class ChatService:
         extraction: MemoryExtractionResult | None,
     ) -> datetime | None:
         if extraction is None:
+            return None
+
+        if (
+            extraction.intent == "create_reminder"
+            and extraction.metadata.get("reminder_creation_ready") is False
+        ):
             return None
 
         for key in (

@@ -59,6 +59,26 @@ class ReminderRead(BaseModel):
         note = value.strip()
         return note or None
 
+    @field_validator(
+        "due_at",
+        "created_at",
+        "updated_at",
+        "completed_at",
+        "archived_at",
+    )
+    @classmethod
+    def expose_timestamps_as_utc(
+        cls,
+        value: datetime | None,
+    ) -> datetime | None:
+        if value is None:
+            return None
+
+        if value.tzinfo is None or value.utcoffset() is None:
+            return value.replace(tzinfo=UTC)
+
+        return value.astimezone(UTC)
+
 
 class ReminderCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", use_enum_values=True)

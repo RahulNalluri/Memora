@@ -2541,6 +2541,8 @@ function ReminderCard({
   const completed = reminder.status === "completed";
   const overdue = reminder.status === "pending" && isPastDate(reminder.due_at);
   const reminderKind = getReminderKind(reminder);
+  const displayTitle = compactReminderTitle(reminder.title);
+  const showNote = shouldShowReminderNote(reminder.note);
 
   return (
     <article className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-4">
@@ -2582,7 +2584,7 @@ function ReminderCard({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="truncate text-base font-semibold text-[var(--text-strong)]">
-                  {reminder.title}
+                  {displayTitle}
                 </h3>
                 {overdue ? (
                   <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 text-xs font-semibold text-[var(--accent)]">
@@ -2595,7 +2597,7 @@ function ReminderCard({
                   </span>
                 ) : null}
               </div>
-              {reminder.note ? (
+              {showNote ? (
                 <p className="mt-1 line-clamp-2 text-sm leading-6 text-[var(--text-secondary)]">
                   {reminder.note}
                 </p>
@@ -2617,6 +2619,33 @@ function ReminderCard({
       </div>
     </article>
   );
+}
+
+function compactReminderTitle(value: string): string {
+  let title = value.trim().replace(/\s+/g, " ");
+
+  title = title.replace(
+    /^(?:please\s+)?(?:can\s+you\s+)?(?:remind(?:\s+me)?\s+to|set\s+(?:me\s+)?a\s+reminder\s+to|remember\s+to)\s+/i,
+    ""
+  );
+  title = title.replace(/\s+at$/, "");
+  title = title.trim().replace(/[.,-]+$/, "");
+
+  if (!title) {
+    return "Reminder";
+  }
+
+  return `${title.charAt(0).toUpperCase()}${title.slice(1)}`;
+}
+
+function shouldShowReminderNote(
+  note: string | null | undefined
+): note is string {
+  if (!note?.trim()) {
+    return false;
+  }
+
+  return !/^User\s+(?:wants|needs|has|should)\b/i.test(note.trim());
 }
 
 function ReminderGroup({
@@ -2671,13 +2700,14 @@ function ReminderAttentionRow({
   reminder: ReminderRead;
 }) {
   const reminderKind = getReminderKind(reminder);
+  const displayTitle = compactReminderTitle(reminder.title);
 
   return (
     <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold text-[var(--text-strong)]">
-            {reminder.title}
+            {displayTitle}
           </p>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
             {relativeTime(reminder.due_at)}

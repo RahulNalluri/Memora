@@ -63,6 +63,7 @@ class ReminderService:
         normalized_note = self._normalize_optional_text(note)
         normalized_priority = self._normalize_priority(priority)
         self._validate_due_at_is_future(due_at)
+        normalized_due_at = self._to_utc_naive(due_at)
 
         self._ensure_sources_exist(
             user_id=resolved_user_id,
@@ -77,7 +78,7 @@ class ReminderService:
                 note=normalized_note,
                 status="pending",
                 priority=normalized_priority,
-                due_at=due_at,
+                due_at=normalized_due_at,
                 source_message_id=source_message_id,
                 source_memory_id=source_memory_id,
                 reminder_metadata=reminder_metadata or {},
@@ -323,3 +324,9 @@ class ReminderService:
 
     def _utc_now(self) -> datetime:
         return datetime.now(UTC).replace(tzinfo=None)
+
+    def _to_utc_naive(self, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            return value
+
+        return value.astimezone(UTC).replace(tzinfo=None)

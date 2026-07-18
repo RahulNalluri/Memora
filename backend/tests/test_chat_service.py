@@ -11,6 +11,7 @@ from backend.app.services.habit_chat_action import HabitChatActionResult
 from backend.app.services.habit_chat_action import (
     HabitChatActionResult,
 )
+from backend.app.services.memory_extraction import MemoryExtractionService
 
 
 class FakeConversation:
@@ -20,10 +21,17 @@ class FakeConversation:
 
 
 class FakeMessage:
-    def __init__(self, message_id: int, role: str, content: str) -> None:
+    def __init__(
+        self,
+        message_id: int,
+        role: str,
+        content: str,
+        message_metadata: dict | None = None,
+    ) -> None:
         self.id = message_id
         self.role = role
         self.content = content
+        self.message_metadata = message_metadata
 
 
 class FakeConversationService:
@@ -62,6 +70,7 @@ class FakeConversationService:
             message_id=self.next_message_id,
             role=role,
             content=content,
+            message_metadata=message_metadata,
         )
         self.next_message_id += 1
         self.saved_messages.append(
@@ -74,6 +83,25 @@ class FakeConversationService:
             }
         )
         return message
+
+    def list_messages(
+        self,
+        conversation_id: int,
+        user_id: int | None = None,
+    ):
+        return [
+            FakeMessage(
+                message_id=index,
+                role=saved_message["role"],
+                content=saved_message["content"],
+                message_metadata=saved_message["message_metadata"],
+            )
+            for index, saved_message in enumerate(
+                self.saved_messages,
+                start=1,
+            )
+            if saved_message["conversation_id"] == conversation_id
+        ]
 
 
 class FakeDiscoveryService:
@@ -91,6 +119,11 @@ class FakeDiscoveryService:
 class FakeMemoryExtractionService:
     def extract(self, user_message, discovery_result, current_datetime):
         raise AssertionError("Memory extraction should not run")
+
+
+class NoCallLLMProvider:
+    def chat(self, request):
+        raise AssertionError("LLM should not run for reminder clarification")
 
 
 class FakeMemoryService:
@@ -946,6 +979,111 @@ def test_chat_service_creates_reminder_and_notification_when_discovery_intent_is
     assert assistant_metadata["created_reminder_id"] == 50
     assert assistant_metadata["created_notification_id"] == 60
     assert assistant_metadata["saved_memory_id"] == 20
+
+
+def test_chat_service_asks_when_reminder_has_no_schedule() -> None:
+    extraction = make_reminder_extraction(
+        current_datetime=datetime(2026, 6, 17, 10, 0, 0)
+    ).model_copy(
+        update={
+            "metadata": {
+                "title": "Watch Fight Club",
+                "priority_hint": "medium",
+                "reminder_creation_ready": False,
+                "missing_fields": ["date", "time"],
+                "clarification_question": (
+                    "What date and time should I remind you?"
+                ),
+            }
+        }
+    )
+    service = ChatService(
+        conversation_service=FakeConversationService(),
+        discovery_service=FakeDiscoveryService(
+            discovery=make_reminder_discovery()
+        ),
+        memory_extraction_service=FakeMemoryExtractionServiceWithResult(
+            extraction=extraction
+        ),
+        memory_service=FakeMemoryServiceWithSave(),
+        retrieval_service=FakeRetrievalService(),
+        context_builder=FakeContextBuilder(),
+        response_generation_service=FailingResponseGenerationService(),
+        reminder_service=FakeReminderService(),
+    )
+
+    response = service.handle_message(
+        request=ChatRequest(
+            message="Remind me to watch Fight Club.",
+            user_id=1,
+        ),
+        current_datetime=datetime(2026, 6, 17, 10, 0, 0),
+    )
+
+    assert response.assistant_response == (
+        "What date and time should I remind you?"
+    )
+    assert response.created_reminder_id is None
+    assert response.created_notification_id is None
+
+
+def test_chat_service_completes_pending_reminder_from_follow_up() -> None:
+    current_datetime = datetime(2026, 7, 18, 10, 0, 0)
+    conversation_service = FakeConversationService()
+    reminder_service = FakeReminderService()
+    notification_service = FakeNotificationService()
+    service = ChatService(
+        conversation_service=conversation_service,
+        discovery_service=FakeDiscoveryService(
+            discovery=make_reminder_discovery()
+        ),
+        memory_extraction_service=MemoryExtractionService(
+            llm_provider=NoCallLLMProvider()
+        ),
+        memory_service=FakeMemoryServiceWithSave(),
+        retrieval_service=FakeRetrievalService(),
+        context_builder=FakeContextBuilder(),
+        response_generation_service=FailingResponseGenerationService(),
+        reminder_service=reminder_service,
+        notification_service=notification_service,
+    )
+
+    clarification = service.handle_message(
+        request=ChatRequest(
+            message="Remind me to watch the FIFA finals.",
+            user_id=1,
+        ),
+        current_datetime=current_datetime,
+    )
+
+    assert clarification.assistant_response == (
+        "What date and time should I remind you?"
+    )
+    assert clarification.saved_memory_id is None
+    pending_metadata = conversation_service.saved_messages[1][
+        "message_metadata"
+    ]["pending_reminder"]
+    assert pending_metadata["title"] == "Watch the FIFA finals"
+    assert pending_metadata["missing_fields"] == ["date", "time"]
+
+    completed = service.handle_message(
+        request=ChatRequest(
+            message="Tomorrow at 8 PM.",
+            conversation_id=clarification.conversation_id,
+            user_id=1,
+        ),
+        current_datetime=current_datetime,
+    )
+
+    assert completed.assistant_response == "Reminder scheduled."
+    assert completed.created_reminder_id == 50
+    assert completed.created_notification_id == 60
+    assert reminder_service.last_title == "Watch the FIFA finals"
+    assert reminder_service.last_due_at == datetime(2026, 7, 19, 20, 0)
+    completed_metadata = conversation_service.saved_messages[-1][
+        "message_metadata"
+    ]
+    assert "pending_reminder" not in completed_metadata
 
 
 class FakeRetrievalServiceWithResults:

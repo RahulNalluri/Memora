@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 import pytest
 
@@ -313,6 +313,26 @@ def make_task_discovery_result() -> DiscoveryResult:
     )
 
 
+def make_reminder_discovery_result() -> DiscoveryResult:
+    return DiscoveryResult(
+        primary_intent="create_reminder",
+        memory_candidate=True,
+        memory_type="reminder",
+        importance_score=8,
+        requires_retrieval=False,
+        retrieval_targets=[],
+        requires_llm_response=True,
+        requires_action=True,
+        action_type="create_reminder",
+        entities=["FIFA finals", "tomorrow"],
+        keywords=["reminder", "fifa"],
+        sensitive_data_detected=False,
+        sensitive_data_types=[],
+        should_store=True,
+        reasoning="User wants to create a reminder.",
+    )
+
+
 def test_memory_extraction_deterministically_extracts_task_and_due_date() -> None:
     provider = FakeLLMProvider(content="")
     service = MemoryExtractionService(llm_provider=provider)
@@ -333,6 +353,90 @@ def test_memory_extraction_deterministically_extracts_task_and_due_date() -> Non
     assert result.metadata["due_date"] == "2026-07-20T23:59:00"
     assert result.metadata["priority_hint"] == "medium"
     assert result.keywords == ["task", "complete", "project"]
+
+
+def test_memory_extraction_asks_for_time_when_only_date_is_present() -> None:
+    provider = FakeLLMProvider(content="")
+    service = MemoryExtractionService(llm_provider=provider)
+
+    result = service.extract(
+        user_message="remind me to watch fifa finals tomorrow",
+        discovery_result=make_reminder_discovery_result(),
+        current_datetime=datetime(2026, 7, 18, 10, 0, 0),
+    )
+
+    assert provider.last_request is None
+    assert result.metadata["title"] == "Watch fifa finals"
+    assert result.metadata["missing_fields"] == ["time"]
+    assert result.metadata["clarification_question"] == (
+        "What time tomorrow should I remind you?"
+    )
+    assert "due_at" not in result.metadata
+
+
+def test_memory_extraction_resolves_tomorrow_in_user_timezone() -> None:
+    service = MemoryExtractionService(
+        llm_provider=FakeLLMProvider(content=""),
+        default_timezone="Asia/Kolkata",
+    )
+
+    result = service.extract(
+        user_message="remind me to watch fifa finals tomorrow at 8 pm",
+        discovery_result=make_reminder_discovery_result(),
+        current_datetime=datetime(2026, 7, 18, 20, 0, tzinfo=UTC),
+    )
+
+    assert result.metadata["due_at"] == "2026-07-20T20:00:00+05:30"
+
+
+def test_memory_extraction_preserves_explicit_reminder_time() -> None:
+    service = MemoryExtractionService(
+        llm_provider=FakeLLMProvider(content=""),
+        default_timezone="Asia/Kolkata",
+    )
+
+    result = service.extract(
+        user_message="remind to watch fifa at tomorrow at 11 pm",
+        discovery_result=make_reminder_discovery_result(),
+        current_datetime=datetime(2026, 7, 18, 10, 0, tzinfo=UTC),
+    )
+
+    assert result.metadata["title"] == "Watch fifa"
+    assert result.metadata["due_at"] == "2026-07-19T23:00:00+05:30"
+
+
+def test_memory_extraction_requests_date_for_unscheduled_reminder() -> None:
+    service = MemoryExtractionService(llm_provider=FakeLLMProvider(content=""))
+
+    result = service.extract(
+        user_message="remind me to watch fifa finals",
+        discovery_result=make_reminder_discovery_result(),
+        current_datetime=datetime(2026, 7, 18, 10, 0, 0),
+    )
+
+    assert result.metadata["title"] == "Watch fifa finals"
+    assert result.metadata["clarification_question"] == (
+        "What date and time should I remind you?"
+    )
+    assert result.metadata["missing_fields"] == ["date", "time"]
+    assert "due_at" not in result.metadata
+
+
+def test_memory_extraction_asks_for_date_when_only_time_is_present() -> None:
+    service = MemoryExtractionService(llm_provider=FakeLLMProvider(content=""))
+
+    result = service.extract(
+        user_message="remind me to watch fifa finals at 8 pm",
+        discovery_result=make_reminder_discovery_result(),
+        current_datetime=datetime(2026, 7, 18, 10, 0, 0),
+    )
+
+    assert result.metadata["title"] == "Watch fifa finals"
+    assert result.metadata["missing_fields"] == ["date"]
+    assert result.metadata["clarification_question"] == (
+        "Which day should I schedule that for?"
+    )
+    assert "due_at" not in result.metadata
 
 
 def test_memory_extraction_deterministically_extracts_birthday() -> None:

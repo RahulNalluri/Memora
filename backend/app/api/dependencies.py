@@ -186,7 +186,8 @@ def get_chat_service(
         llm_provider=llm_provider
     )
     memory_extraction_service = MemoryExtractionService(
-        llm_provider=llm_provider
+        llm_provider=llm_provider,
+        default_timezone=settings.default_timezone,
     )
     memory_service = MemoryService(db=db)
     habit_service = HabitService(db=db)
