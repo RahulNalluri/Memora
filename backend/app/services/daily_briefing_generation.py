@@ -11,6 +11,7 @@ from backend.app.prompts.loader import load_prompt_template
 from backend.app.schemas.daily_briefing import DailyBriefingSection
 from backend.app.services.llm.provider import (
     LLMRequest,
+    LLMWorkload,
     OpenAICompatibleLLMProvider,
 )
 
@@ -77,6 +78,7 @@ class DailyBriefingGenerationService:
                 ],
                 temperature=0.2,
                 max_tokens=700,
+                workload=LLMWorkload.BACKGROUND,
             )
         )
 

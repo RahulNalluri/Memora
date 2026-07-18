@@ -28,6 +28,11 @@ class LLMDataClassification(StrEnum):
     SENSITIVE = "sensitive"
 
 
+class LLMWorkload(StrEnum):
+    INTERACTIVE = "interactive"
+    BACKGROUND = "background"
+
+
 class LLMRequest(BaseModel):
     messages: list[LLMMessage]
     temperature: float = Field(default=0.1, ge=0.0, le=2.0)
@@ -35,6 +40,7 @@ class LLMRequest(BaseModel):
     data_classification: LLMDataClassification = (
         LLMDataClassification.PRIVATE
     )
+    workload: LLMWorkload = LLMWorkload.INTERACTIVE
 
 
 class LLMResponse(BaseModel):
@@ -110,12 +116,14 @@ class OpenAICompatibleLLMProvider:
         settings: Settings,
         client: httpx.Client | None = None,
         sleeper: Callable[[float], None] = time.sleep,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self.settings = settings
         self.client = client or httpx.Client(
             timeout=settings.llm_request_timeout_seconds
         )
         self.sleeper = sleeper
+        self.monotonic = monotonic
 
     def chat(self, request: LLMRequest) -> LLMResponse:
         if not self.settings.llm_api_key:
@@ -139,6 +147,9 @@ class OpenAICompatibleLLMProvider:
                 retryable=False,
             )
 
+        deadline = (
+            self.monotonic() + self._total_timeout_seconds(request=request)
+        )
         last_error: LLMProviderError | None = None
 
         for model_index, model in enumerate(models):
@@ -146,12 +157,17 @@ class OpenAICompatibleLLMProvider:
                 return self._chat_with_model(
                     request=request,
                     model=model,
+                    deadline=deadline,
                 )
             except LLMProviderError as error:
                 last_error = error
                 has_fallback = model_index < len(models) - 1
 
-                if not error.retryable or not has_fallback:
+                if (
+                    error.code == "llm_deadline_exceeded"
+                    or not error.retryable
+                    or not has_fallback
+                ):
                     raise
 
                 logger.warning(
@@ -186,19 +202,32 @@ class OpenAICompatibleLLMProvider:
         *,
         request: LLMRequest,
         model: str,
+        deadline: float,
     ) -> LLMResponse:
-        max_attempts = self.settings.llm_max_retries + 1
+        max_attempts = self._max_retries(request=request) + 1
         last_error: LLMProviderError | None = None
 
         for attempt in range(1, max_attempts + 1):
+            remaining_seconds = self._remaining_seconds(deadline=deadline)
+
+            if remaining_seconds <= 0:
+                raise self._deadline_error(model=model)
+
             try:
                 response = self._send_request(
                     request=request,
                     model=model,
+                    timeout_seconds=min(
+                        self._request_timeout_seconds(request=request),
+                        remaining_seconds,
+                    ),
                 )
                 return self._parse_response(response=response, model=model)
             except LLMProviderError as error:
                 last_error = error
+
+                if self._remaining_seconds(deadline=deadline) <= 0:
+                    raise self._deadline_error(model=model) from error
 
                 if not error.retryable or attempt >= max_attempts:
                     raise
@@ -207,6 +236,13 @@ class OpenAICompatibleLLMProvider:
                     retry_number=attempt,
                     retry_after_seconds=error.retry_after_seconds,
                 )
+                remaining_seconds = self._remaining_seconds(
+                    deadline=deadline
+                )
+
+                if delay >= remaining_seconds:
+                    raise self._deadline_error(model=model) from error
+
                 logger.warning(
                     "Retrying transient LLM provider failure",
                     extra={
@@ -231,6 +267,7 @@ class OpenAICompatibleLLMProvider:
         *,
         request: LLMRequest,
         model: str,
+        timeout_seconds: float,
     ) -> Any:
         try:
             response = self.client.post(
@@ -240,6 +277,7 @@ class OpenAICompatibleLLMProvider:
                     "Content-Type": "application/json",
                 },
                 json=self._request_payload(request=request, model=model),
+                timeout=timeout_seconds,
             )
         except httpx.TimeoutException as error:
             raise self._request_error(
@@ -485,6 +523,35 @@ class OpenAICompatibleLLMProvider:
         return min(
             exponential_delay,
             self.settings.llm_retry_max_delay_seconds,
+        )
+
+    def _request_timeout_seconds(self, *, request: LLMRequest) -> float:
+        if request.workload == LLMWorkload.INTERACTIVE:
+            return self.settings.llm_interactive_request_timeout_seconds
+
+        return self.settings.llm_request_timeout_seconds
+
+    def _total_timeout_seconds(self, *, request: LLMRequest) -> float:
+        if request.workload == LLMWorkload.INTERACTIVE:
+            return self.settings.llm_interactive_total_timeout_seconds
+
+        return self.settings.llm_background_total_timeout_seconds
+
+    def _max_retries(self, *, request: LLMRequest) -> int:
+        if request.workload == LLMWorkload.INTERACTIVE:
+            return self.settings.llm_interactive_max_retries
+
+        return self.settings.llm_max_retries
+
+    def _remaining_seconds(self, *, deadline: float) -> float:
+        return max(0.0, deadline - self.monotonic())
+
+    def _deadline_error(self, *, model: str) -> LLMProviderRequestError:
+        return self._request_error(
+            "LLM request exceeded its total latency budget.",
+            code="llm_deadline_exceeded",
+            model=model,
+            retryable=True,
         )
 
     @staticmethod

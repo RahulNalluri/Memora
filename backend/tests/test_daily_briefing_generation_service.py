@@ -11,6 +11,7 @@ from backend.app.services.daily_briefing_generation import (
     EmptyDailyBriefingContextError,
     EmptyDailyBriefingResponseError,
 )
+from backend.app.services.llm.provider import LLMWorkload
 
 
 class FakeLLMResponse:
@@ -86,6 +87,7 @@ def test_generate_briefing_sends_structured_context_to_llm() -> None:
     assert "Finish report" in user_prompt
     assert "Pending Work" in user_prompt
     assert request.temperature == 0.2
+    assert request.workload == LLMWorkload.BACKGROUND
 
 
 def test_generate_briefing_rejects_empty_context() -> None:

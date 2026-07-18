@@ -74,7 +74,23 @@ class Settings(BaseSettings):
         ge=5.0,
         le=300.0,
     )
+    llm_interactive_request_timeout_seconds: float = Field(
+        default=15.0,
+        ge=5.0,
+        le=120.0,
+    )
+    llm_interactive_total_timeout_seconds: float = Field(
+        default=30.0,
+        ge=5.0,
+        le=180.0,
+    )
+    llm_background_total_timeout_seconds: float = Field(
+        default=240.0,
+        ge=30.0,
+        le=900.0,
+    )
     llm_max_retries: int = Field(default=2, ge=0, le=5)
+    llm_interactive_max_retries: int = Field(default=0, ge=0, le=1)
     llm_retry_base_delay_seconds: float = Field(
         default=1.0,
         ge=0.0,

@@ -15,6 +15,7 @@ from backend.app.services.discovery import (
 from backend.app.services.llm.provider import (
     LLMPrivacyRoutingError,
     LLMProviderError,
+    LLMProviderRequestError,
     LLMProviderResponseError,
 )
 from backend.app.services.memory_extraction import (
@@ -131,6 +132,28 @@ def test_privacy_routing_error_returns_safe_service_unavailable() -> None:
         "retryable": False,
     }
     assert "Private routing details" not in response.text
+
+
+def test_total_deadline_error_returns_gateway_timeout() -> None:
+    client = create_test_client(
+        LLMProviderRequestError(
+            "Private latency details",
+            code="llm_deadline_exceeded",
+            provider="openrouter",
+            model="test-model",
+            retryable=True,
+        )
+    )
+
+    response = client.get("/fail")
+
+    assert response.status_code == 504
+    assert response.json()["detail"] == {
+        "code": "llm_deadline_exceeded",
+        "message": "Memora's AI provider took too long to respond.",
+        "retryable": True,
+    }
+    assert "Private latency details" not in response.text
 
 
 @pytest.mark.parametrize(

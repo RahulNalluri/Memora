@@ -96,3 +96,13 @@ def test_settings_matches_public_only_model_without_free_suffix() -> None:
     )
 
     assert settings.llm_public_only_models == ["public-model"]
+
+
+def test_settings_define_separate_interactive_and_background_budgets() -> None:
+    settings = Settings(_env_file=None)
+
+    assert settings.llm_interactive_request_timeout_seconds == 15
+    assert settings.llm_interactive_total_timeout_seconds == 30
+    assert settings.llm_interactive_max_retries == 0
+    assert settings.llm_request_timeout_seconds == 60
+    assert settings.llm_background_total_timeout_seconds == 240

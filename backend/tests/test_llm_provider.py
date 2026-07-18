@@ -16,6 +16,7 @@ from backend.app.services.llm.provider import (
     LLMProviderRequestError,
     LLMProviderResponseError,
     LLMRequest,
+    LLMWorkload,
     OpenAICompatibleLLMProvider,
 )
 
@@ -74,6 +75,7 @@ class RecordingHTTPClient:
     ) -> None:
         self.responder = responder
         self.requests: list[dict[str, Any]] = []
+        self.timeouts: list[float | None] = []
         self.closed = False
 
     def post(
@@ -81,9 +83,11 @@ class RecordingHTTPClient:
         url: str,
         headers: dict[str, str],
         json: dict[str, Any],
+        timeout: float | None = None,
     ) -> Any:
         recorded = {"url": url, "headers": headers, "json": json}
         self.requests.append(recorded)
+        self.timeouts.append(timeout)
 
         if self.responder is not None:
             return self.responder(json)
@@ -248,7 +252,11 @@ def test_provider_retries_timeout_with_exponential_backoff() -> None:
     )
 
     with pytest.raises(LLMProviderRequestError) as error_info:
-        provider.chat(request_payload())
+        provider.chat(
+            request_payload().model_copy(
+                update={"workload": LLMWorkload.BACKGROUND}
+            )
+        )
 
     assert error_info.value.code == "llm_timeout"
     assert error_info.value.retryable is True
@@ -273,7 +281,11 @@ def test_provider_retries_rate_limit_using_retry_after() -> None:
         sleeper=delays.append,
     )
 
-    response = provider.chat(request_payload())
+    response = provider.chat(
+        request_payload().model_copy(
+            update={"workload": LLMWorkload.BACKGROUND}
+        )
+    )
 
     assert response.model == "primary-model"
     assert len(client.requests) == 2
@@ -324,6 +336,65 @@ def test_provider_uses_fallback_after_retryable_primary_failure() -> None:
         "primary-model",
         "fallback-model",
     ]
+
+
+def test_interactive_request_uses_short_timeout_without_same_model_retry() -> None:
+    client = RecordingHTTPClient(lambda _: status_response(503))
+    provider = OpenAICompatibleLLMProvider(
+        settings=make_settings(
+            llm_max_retries=3,
+            llm_interactive_max_retries=0,
+            llm_interactive_request_timeout_seconds=12,
+            llm_interactive_total_timeout_seconds=25,
+        ),
+        client=client,
+        sleeper=lambda _: None,
+    )
+
+    with pytest.raises(LLMProviderResponseError):
+        provider.chat(request_payload())
+
+    assert len(client.requests) == 1
+    assert client.timeouts == [12]
+
+
+def test_interactive_deadline_stops_remaining_fallbacks() -> None:
+    models = ["primary-model", "fallback-one", "fallback-two"]
+
+    class FakeClock:
+        def __init__(self) -> None:
+            self.value = 100.0
+
+        def __call__(self) -> float:
+            return self.value
+
+        def advance(self, seconds: float) -> None:
+            self.value += seconds
+
+    clock = FakeClock()
+
+    def respond(_: dict[str, Any]) -> Any:
+        clock.advance(10)
+        return status_response(503)
+
+    client = RecordingHTTPClient(respond)
+    provider = OpenAICompatibleLLMProvider(
+        settings=make_settings(
+            llm_fallback_models=models[1:],
+            llm_interactive_request_timeout_seconds=15,
+            llm_interactive_total_timeout_seconds=18,
+        ),
+        client=client,
+        sleeper=lambda _: None,
+        monotonic=clock,
+    )
+
+    with pytest.raises(LLMProviderRequestError) as error_info:
+        provider.chat(request_payload())
+
+    assert error_info.value.code == "llm_deadline_exceeded"
+    assert [item["json"]["model"] for item in client.requests] == models[:2]
+    assert client.timeouts == [15, 8]
 
 
 def test_public_request_uses_complete_three_model_fallback_chain() -> None:

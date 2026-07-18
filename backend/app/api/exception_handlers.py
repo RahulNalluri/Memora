@@ -22,7 +22,7 @@ def _public_error(error: LLMProviderError) -> tuple[int, str]:
             status.HTTP_429_TOO_MANY_REQUESTS,
             "Memora's AI provider is busy. Please try again shortly.",
         )
-    if error.code == "llm_timeout":
+    if error.code in {"llm_timeout", "llm_deadline_exceeded"}:
         return (
             status.HTTP_504_GATEWAY_TIMEOUT,
             "Memora's AI provider took too long to respond.",
