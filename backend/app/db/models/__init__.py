@@ -11,7 +11,10 @@ from backend.app.db.models.reminder import Reminder
 from backend.app.db.models.task import Task
 from backend.app.db.models.user import User
 from backend.app.db.models.watchlist import WatchlistItem
-from backend.app.db.models.daily_briefing import DailyBriefing  
+from backend.app.db.models.daily_briefing import DailyBriefing
+from backend.app.db.models.daily_briefing_preference import (
+    DailyBriefingPreference,
+)
 from backend.app.db.models.email import EmailAccount, EmailMessage
 from backend.app.db.models.document import Document, DocumentChunk
 
@@ -30,6 +33,7 @@ __all__ = [
     "User",
     "WatchlistItem",
     "DailyBriefing",
+    "DailyBriefingPreference",
     "EmailAccount",
     "EmailMessage",
     "Document",

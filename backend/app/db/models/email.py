@@ -119,6 +119,12 @@ class EmailAccount(Base):
         back_populates="email_account",
         cascade="all, delete-orphan",
     )
+    daily_briefing_preferences = relationship(
+        "DailyBriefingPreference",
+        secondary="daily_briefing_email_accounts",
+        back_populates="selected_email_accounts",
+        passive_deletes=True,
+    )
 
 
 class EmailMessage(Base):

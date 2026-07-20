@@ -43,7 +43,13 @@ class User(Base):
         "DailyBriefing",
         back_populates="user",
         cascade="all, delete-orphan",
-    )   
+    )
+    daily_briefing_preference = relationship(
+        "DailyBriefingPreference",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        uselist=False,
+    )
 
     conversations = relationship("Conversation", back_populates="user")
     messages = relationship("Message", back_populates="user")
