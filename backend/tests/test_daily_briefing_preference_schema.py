@@ -59,6 +59,7 @@ def test_create_preference_rejects_seconds() -> None:
     ("field_name", "value"),
     [
         ("timezone", "Mars/Olympus"),
+        ("timezone", "UTC"),
         ("schedule_type", "monthly"),
         ("notification_channel", "whatsapp"),
         ("selected_email_account_ids", [0]),

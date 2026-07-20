@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from datetime import datetime, time
 from enum import StrEnum
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
     BaseModel,
@@ -48,10 +47,8 @@ def validate_timezone(value: str | None) -> str | None:
     if not timezone_name:
         raise ValueError("timezone cannot be empty.")
 
-    try:
-        ZoneInfo(timezone_name)
-    except ZoneInfoNotFoundError as error:
-        raise ValueError(f"Unknown timezone: {timezone_name}") from error
+    if timezone_name != "Asia/Kolkata":
+        raise ValueError("timezone must be Asia/Kolkata.")
 
     return timezone_name
 
