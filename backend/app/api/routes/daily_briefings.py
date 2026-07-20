@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import NoReturn
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -13,6 +14,11 @@ from backend.app.schemas.daily_briefing import (
     DailyBriefingRead,
     DailyBriefingRunResponse,
 )
+from backend.app.schemas.daily_briefing_preference import (
+    DailyBriefingPreferenceCreateRequest,
+    DailyBriefingPreferenceRead,
+    DailyBriefingPreferenceUpdateRequest,
+)
 from backend.app.services.daily_briefing import (
     DailyBriefingNotFoundError,
     DailyBriefingService,
@@ -21,6 +27,14 @@ from backend.app.services.daily_briefing import (
 )
 from backend.app.services.daily_briefing_orchestrator import (
     DailyBriefingOrchestratorService,
+)
+from backend.app.services.daily_briefing_preference import (
+    DailyBriefingPreferenceNotFoundError,
+    DailyBriefingPreferenceService,
+    DailyBriefingPreferenceServiceError,
+    DuplicateDailyBriefingPreferenceError,
+    InvalidDailyBriefingEmailAccountError,
+    InvalidDailyBriefingPreferenceError,
 )
 
 router = APIRouter(
@@ -151,6 +165,109 @@ def generate_daily_briefing(
     )
 
 
+@router.post(
+    "/preferences",
+    response_model=DailyBriefingPreferenceRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_daily_briefing_preference(
+    request: DailyBriefingPreferenceCreateRequest,
+    user_id: int = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> DailyBriefingPreferenceRead:
+    service = DailyBriefingPreferenceService(db=db)
+
+    try:
+        preference = service.create_preference(
+            **request.model_dump(),
+            user_id=user_id,
+        )
+    except DailyBriefingPreferenceServiceError as error:
+        _raise_preference_http_error(error)
+
+    return service.to_read_model(preference)
+
+
+@router.get(
+    "/preferences",
+    response_model=DailyBriefingPreferenceRead,
+)
+def get_daily_briefing_preference(
+    user_id: int = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> DailyBriefingPreferenceRead:
+    service = DailyBriefingPreferenceService(db=db)
+    preference = service.get_preference(user_id=user_id)
+
+    if preference is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=(
+                "Daily briefing preferences were not found for this user."
+            ),
+        )
+
+    return service.to_read_model(preference)
+
+
+@router.patch(
+    "/preferences",
+    response_model=DailyBriefingPreferenceRead,
+)
+def update_daily_briefing_preference(
+    request: DailyBriefingPreferenceUpdateRequest,
+    user_id: int = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> DailyBriefingPreferenceRead:
+    service = DailyBriefingPreferenceService(db=db)
+
+    try:
+        preference = service.update_preference(
+            **request.model_dump(exclude_unset=True),
+            user_id=user_id,
+        )
+    except DailyBriefingPreferenceServiceError as error:
+        _raise_preference_http_error(error)
+
+    return service.to_read_model(preference)
+
+
+@router.post(
+    "/preferences/pause",
+    response_model=DailyBriefingPreferenceRead,
+)
+def pause_daily_briefing_preference(
+    user_id: int = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> DailyBriefingPreferenceRead:
+    service = DailyBriefingPreferenceService(db=db)
+
+    try:
+        preference = service.pause_preference(user_id=user_id)
+    except DailyBriefingPreferenceServiceError as error:
+        _raise_preference_http_error(error)
+
+    return service.to_read_model(preference)
+
+
+@router.post(
+    "/preferences/resume",
+    response_model=DailyBriefingPreferenceRead,
+)
+def resume_daily_briefing_preference(
+    user_id: int = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> DailyBriefingPreferenceRead:
+    service = DailyBriefingPreferenceService(db=db)
+
+    try:
+        preference = service.resume_preference(user_id=user_id)
+    except DailyBriefingPreferenceServiceError as error:
+        _raise_preference_http_error(error)
+
+    return service.to_read_model(preference)
+
+
 @router.get(
     "/{briefing_id}",
     response_model=DailyBriefingRead,
@@ -204,6 +321,30 @@ def archive_daily_briefing(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(error),
         ) from error
+
+
+def _raise_preference_http_error(
+    error: DailyBriefingPreferenceServiceError,
+) -> NoReturn:
+    if isinstance(error, DailyBriefingPreferenceNotFoundError):
+        status_code = status.HTTP_404_NOT_FOUND
+    elif isinstance(error, DuplicateDailyBriefingPreferenceError):
+        status_code = status.HTTP_409_CONFLICT
+    elif isinstance(
+        error,
+        (
+            InvalidDailyBriefingEmailAccountError,
+            InvalidDailyBriefingPreferenceError,
+        ),
+    ):
+        status_code = status.HTTP_400_BAD_REQUEST
+    else:
+        status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
+
+    raise HTTPException(
+        status_code=status_code,
+        detail=str(error),
+    ) from error
 
 
 def _today_in_timezone(
