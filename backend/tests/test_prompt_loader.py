@@ -11,7 +11,9 @@ from backend.app.prompts.loader import render_daily_briefing_prompt
 def test_load_discovery_prompt_template() -> None:
     template = load_prompt_template("discovery")
 
-    assert "You are the Discovery Agent" in template
+    assert "Discovery Agent" in template
+    assert "valid JSON object" in template
+    assert "primary_intent" in template
     assert "{user_message}" in template
     assert "{current_datetime}" in template
 
@@ -42,7 +44,10 @@ def test_missing_template_value_raises_error() -> None:
 def test_load_memory_extraction_prompt_template() -> None:
     template = load_prompt_template("memory_extraction")
 
-    assert "You are the Memory Extraction Agent" in template
+    assert "Memory Extraction Agent" in template
+    assert "JSON memory record" in template
+    assert "raw_input" in template
+    assert "summary" in template
     assert "{user_message}" in template
     assert "{discovery_result}" in template
     assert "{current_datetime}" in template

@@ -77,7 +77,12 @@ def test_registry_rejects_manual_provider() -> None:
 def test_registry_reports_supported_unconnected_provider(
     provider: str,
 ) -> None:
-    registry = EmailProviderRegistry()
+    registry = EmailProviderRegistry(
+        settings=Settings(
+            gmail_oauth_persist_tokens=False,
+            _env_file=None,
+        )
+    )
     account = FakeEmailAccount(provider=provider)
 
     with pytest.raises(
