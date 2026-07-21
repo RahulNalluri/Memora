@@ -9,7 +9,7 @@ from backend.app.scheduler.jobs.birthday_jobs import (
     run_birthday_notification_job,
 )
 from backend.app.scheduler.jobs.daily_briefing_jobs import (
-    run_daily_briefing_job,
+    run_due_daily_briefings_job,
 )
 from backend.app.scheduler.jobs.habit_jobs import (
     run_habit_maintenance_job,
@@ -42,9 +42,9 @@ def create_scheduler(
     task_notification_interval_minutes: int = 60,
     task_notification_batch_size: int = 100,
     task_notification_max_batches: int = 100,
-    daily_briefing_hour_utc: int = 1,
-    daily_briefing_minute_utc: int = 30,
-    daily_briefing_timezone: str = "Asia/Kolkata",
+    daily_briefing_interval_minutes: int = 1,
+    daily_briefing_batch_size: int = 100,
+    daily_briefing_max_batches: int = 10,
 ) -> BackgroundScheduler:
     scheduler = BackgroundScheduler(timezone="UTC")
 
@@ -129,23 +129,18 @@ def create_scheduler(
     )
 
     scheduler.add_job(
-        run_daily_briefing_job,
-        trigger="cron",
-        hour=max(
-            0,
-            min(daily_briefing_hour_utc, 23),
-        ),
-        minute=max(
-            0,
-            min(daily_briefing_minute_utc, 59),
-        ),
+        run_due_daily_briefings_job,
+        trigger="interval",
+        minutes=max(1, daily_briefing_interval_minutes),
         id=DAILY_BRIEFING_JOB_ID,
         replace_existing=True,
         max_instances=1,
         coalesce=True,
-        misfire_grace_time=900,
+        misfire_grace_time=300,
+        next_run_time=datetime.now(UTC),
         kwargs={
-            "timezone": daily_briefing_timezone,
+            "batch_size": max(1, daily_briefing_batch_size),
+            "max_batches": max(1, daily_briefing_max_batches),
         },
     )
 

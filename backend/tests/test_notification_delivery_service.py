@@ -191,6 +191,31 @@ def test_deliver_notification_marks_system_notification_delivered(
     assert delivered_notification.delivery_attempts == 1
 
 
+def test_deliver_notification_marks_browser_notification_delivered(
+    db_session: Session,
+) -> None:
+    now = datetime.now(UTC)
+    notification_service = NotificationService(db=db_session)
+
+    notification = notification_service.create_notification(
+        title="Daily briefing ready",
+        message="Open Memora to review your briefing.",
+        notification_type="daily_briefing",
+        notification_channel="browser",
+        scheduled_for=now - timedelta(minutes=1),
+    )
+
+    delivery_service = NotificationDeliveryService(db=db_session)
+    delivered_notification = delivery_service.deliver_notification(
+        notification_id=notification.id,
+        now=now,
+    )
+
+    assert delivered_notification.status == "delivered"
+    assert delivered_notification.delivered_at is not None
+    assert delivered_notification.delivery_attempts == 1
+
+
 def test_deliver_notification_skips_future_notification(db_session: Session) -> None:
     now = datetime.now(UTC)
     notification_service = NotificationService(db=db_session)

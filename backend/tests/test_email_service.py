@@ -659,6 +659,130 @@ def test_daily_briefing_messages_prioritize_action_required_and_important(
     assert spam.id not in [message.id for message in messages]
 
 
+def test_daily_briefing_messages_use_only_selected_active_accounts(
+    db_session: Session,
+) -> None:
+    service = EmailService(db=db_session)
+    selected_account = create_account(service, "selected@example.com")
+    other_account = create_account(service, "other@example.com")
+
+    selected_message = create_message(
+        service,
+        email_account_id=selected_account.id,
+        external_message_id="selected-important",
+        category="important",
+        importance_score=9,
+    )
+    create_message(
+        service,
+        email_account_id=other_account.id,
+        external_message_id="other-important",
+        category="important",
+        importance_score=10,
+    )
+
+    messages = service.list_daily_briefing_messages(
+        email_account_ids=[selected_account.id],
+        user_id=1,
+    )
+
+    assert [message.id for message in messages] == [selected_message.id]
+
+
+def test_daily_briefing_messages_return_none_for_empty_selection(
+    db_session: Session,
+) -> None:
+    service = EmailService(db=db_session)
+    account = create_account(service)
+    create_message(
+        service,
+        email_account_id=account.id,
+        external_message_id="important",
+        category="important",
+        importance_score=9,
+    )
+
+    messages = service.list_daily_briefing_messages(
+        email_account_ids=[],
+        user_id=1,
+    )
+
+    assert messages == []
+
+
+def test_daily_briefing_messages_include_application_opportunities(
+    db_session: Session,
+) -> None:
+    service = EmailService(db=db_session)
+    account = create_account(service)
+    opportunity = create_message(
+        service,
+        email_account_id=account.id,
+        external_message_id="internship-opportunity",
+        category="work",
+        importance_score=2,
+        subject="Internship application deadline",
+    )
+
+    messages = service.list_daily_briefing_messages(user_id=1)
+
+    assert [message.id for message in messages] == [opportunity.id]
+
+
+def test_daily_briefing_messages_include_unread_promotional_offers(
+    db_session: Session,
+) -> None:
+    service = EmailService(db=db_session)
+    account = create_account(service)
+    offer = create_message(
+        service,
+        email_account_id=account.id,
+        external_message_id="promotional-offer",
+        category="promotion",
+        importance_score=1,
+        subject="Member discount available",
+    )
+
+    messages = service.list_daily_briefing_messages(user_id=1)
+
+    assert [message.id for message in messages] == [offer.id]
+
+
+def test_daily_briefing_excludes_read_mail_without_pending_action(
+    db_session: Session,
+) -> None:
+    service = EmailService(db=db_session)
+    account = create_account(service)
+    read_message = create_message(
+        service,
+        email_account_id=account.id,
+        external_message_id="read-important",
+        category="important",
+        importance_score=9,
+        is_action_required=False,
+    )
+    action_message = create_message(
+        service,
+        email_account_id=account.id,
+        external_message_id="read-action",
+        category="work",
+        importance_score=7,
+        is_action_required=True,
+    )
+    service.mark_message_read(
+        email_message_id=read_message.id,
+        user_id=1,
+    )
+    service.mark_message_read(
+        email_message_id=action_message.id,
+        user_id=1,
+    )
+
+    messages = service.list_daily_briefing_messages(user_id=1)
+
+    assert [message.id for message in messages] == [action_message.id]
+
+
 def test_count_helpers(db_session: Session) -> None:
     service = EmailService(db=db_session)
     account = create_account(service)

@@ -17,7 +17,7 @@ from backend.app.services.llm.provider import (
 
 logger = logging.getLogger(__name__)
 
-MAX_DAILY_BRIEFING_WORDS = 300
+MAX_DAILY_BRIEFING_WORDS = 220
 MAX_DAILY_BRIEFING_CHARACTERS = 2500
 
 
@@ -140,13 +140,33 @@ class DailyBriefingGenerationService:
 
         cleaned = re.sub(r"[ \t]+", " ", cleaned)
         cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+        cleaned = re.sub(r"(?m)^\s{0,3}#{1,6}\s*", "", cleaned)
+        cleaned = re.sub(r"(?m)^\s*[-*+]\s+", "", cleaned)
+        cleaned = cleaned.replace("**", "").replace("__", "")
+        cleaned = cleaned.replace("`", "")
 
         words = cleaned.split()
 
         if len(words) > MAX_DAILY_BRIEFING_WORDS:
-            cleaned = " ".join(words[:MAX_DAILY_BRIEFING_WORDS])
+            cleaned = self._truncate_cleanly(
+                " ".join(words[:MAX_DAILY_BRIEFING_WORDS])
+            )
 
         if len(cleaned) > MAX_DAILY_BRIEFING_CHARACTERS:
-            cleaned = cleaned[:MAX_DAILY_BRIEFING_CHARACTERS].rstrip()
+            cleaned = self._truncate_cleanly(
+                cleaned[:MAX_DAILY_BRIEFING_CHARACTERS].rstrip()
+            )
 
         return cleaned
+
+    def _truncate_cleanly(self, value: str) -> str:
+        sentence_end = max(
+            value.rfind("."),
+            value.rfind("!"),
+            value.rfind("?"),
+        )
+
+        if sentence_end >= len(value) // 2:
+            return value[: sentence_end + 1].rstrip()
+
+        return value.rstrip(" ,;:-") + "."

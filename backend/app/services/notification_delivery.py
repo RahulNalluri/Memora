@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_DELIVERY_ATTEMPTS = 3
 DEFAULT_RETRY_BACKOFF_SECONDS = 60
-LOCAL_DELIVERY_CHANNELS = {"in_app", "system"}
+LOCAL_DELIVERY_CHANNELS = {"in_app", "browser", "system"}
 DELIVERABLE_STATUSES = {"pending", "failed"}
 
 

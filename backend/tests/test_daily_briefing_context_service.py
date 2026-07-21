@@ -57,6 +57,25 @@ class FakeHabitDashboardService:
         return FakeHabitDashboard()
 
 
+class FakeCompletedHabitDashboardItem(FakeHabitDashboardItem):
+    status = "completed"
+    completion_count = 1
+    progress_percentage = 100.0
+    current_streak = 6
+
+
+class FakeCompletedHabitDashboard(FakeHabitDashboard):
+    completed_due = 1
+    pending_due = 0
+    best_current_streak = 6
+    items = [FakeCompletedHabitDashboardItem()]
+
+
+class FakeCompletedHabitDashboardService:
+    def get_dashboard(self, **kwargs):
+        return FakeCompletedHabitDashboard()
+
+
 @pytest.fixture()
 def db_session() -> Session:
     engine = create_engine("sqlite:///:memory:")
@@ -113,10 +132,10 @@ def test_context_includes_expected_sections(
 
     assert [section.section_type for section in sections] == [
         "emails",
-        "birthdays",
-        "habits",
         "tasks",
+        "habits",
         "reminders",
+        "birthdays",
         "watchlist",
     ]
 
@@ -204,6 +223,107 @@ def test_context_includes_important_emails(
         "INBOX",
         "IMPORTANT",
     ]
+    assert email_section.items[0].metadata["briefing_kind"] == (
+        "opportunity"
+    )
+
+
+def test_context_uses_only_selected_email_accounts(
+    db_session: Session,
+) -> None:
+    selected_account = EmailAccount(
+        user_id=1,
+        provider="gmail",
+        email_address="selected@example.com",
+        status="active",
+    )
+    other_account = EmailAccount(
+        user_id=1,
+        provider="gmail",
+        email_address="other@example.com",
+        status="active",
+    )
+    db_session.add_all([selected_account, other_account])
+    db_session.commit()
+
+    selected_email = EmailMessage(
+        user_id=1,
+        email_account_id=selected_account.id,
+        external_message_id="selected-message",
+        subject="Selected internship opportunity",
+        sender_email="careers@example.com",
+        received_at=datetime(2026, 6, 25, 9, 0),
+        category="important",
+        status="unread",
+        importance_score=9,
+        email_url="https://mail.google.com/mail/u/0/#inbox/selected-message",
+    )
+    other_email = EmailMessage(
+        user_id=1,
+        email_account_id=other_account.id,
+        external_message_id="other-message",
+        subject="Other account message",
+        sender_email="other@example.com",
+        received_at=datetime(2026, 6, 25, 10, 0),
+        category="important",
+        status="unread",
+        importance_score=10,
+    )
+    db_session.add_all([selected_email, other_email])
+    db_session.commit()
+
+    sections = DailyBriefingContextService(
+        db=db_session,
+        habit_dashboard_service=FakeHabitDashboardService(),
+    ).build_context(
+        briefing_date=date(2026, 6, 25),
+        email_account_ids=[selected_account.id],
+        user_id=1,
+        timezone="Asia/Kolkata",
+    )
+
+    assert [item.source_id for item in sections[0].items] == [
+        selected_email.id
+    ]
+
+
+def test_context_includes_unread_opportunity_from_recent_days(
+    db_session: Session,
+) -> None:
+    account = EmailAccount(
+        user_id=1,
+        provider="gmail",
+        email_address="opportunities@example.com",
+        status="active",
+    )
+    db_session.add(account)
+    db_session.commit()
+    email = EmailMessage(
+        user_id=1,
+        email_account_id=account.id,
+        external_message_id="recent-opportunity",
+        subject="Scholarship application deadline",
+        sender_email="admissions@example.com",
+        received_at=datetime(2026, 6, 22, 9, 0),
+        category="work",
+        status="unread",
+        importance_score=2,
+        email_url="https://mail.google.com/mail/u/0/#inbox/recent-opportunity",
+    )
+    db_session.add(email)
+    db_session.commit()
+
+    sections = DailyBriefingContextService(
+        db=db_session,
+        habit_dashboard_service=FakeHabitDashboardService(),
+    ).build_context(
+        briefing_date=date(2026, 6, 25),
+        email_account_ids=[account.id],
+        user_id=1,
+        timezone="Asia/Kolkata",
+    )
+
+    assert [item.source_id for item in sections[0].items] == [email.id]
 
 
 def test_context_includes_upcoming_birthdays(
@@ -221,7 +341,7 @@ def test_context_includes_upcoming_birthdays(
         user_id=1,
         timezone="Asia/Kolkata",
     )
-    birthday_section = sections[1]
+    birthday_section = sections[4]
 
     assert birthday_section.section_type == "birthdays"
     assert birthday_section.items[0].source_id == birthday.id
@@ -248,6 +368,30 @@ def test_context_includes_habit_dashboard_items(
     assert habit_section.items[0].title == "Exercise"
     assert habit_section.items[0].metadata["current_streak"] == 5
     assert habit_section.items[0].metadata["status"] == "pending"
+    assert habit_section.items[0].summary == (
+        "Still open today. Complete it to protect your 5-day streak."
+    )
+
+
+def test_context_appreciates_completed_habit_and_continued_streak(
+    db_session: Session,
+) -> None:
+    service = DailyBriefingContextService(
+        db=db_session,
+        habit_dashboard_service=FakeCompletedHabitDashboardService(),
+    )
+
+    sections = service.build_context(
+        briefing_date=date(2026, 6, 25),
+        user_id=1,
+        timezone="Asia/Kolkata",
+    )
+    habit_item = sections[2].items[0]
+
+    assert habit_item.metadata["status"] == "completed"
+    assert habit_item.summary == (
+        "Nice work. Completed today, and your 6-day streak continues."
+    )
 
 
 def test_context_includes_pending_tasks(
@@ -275,7 +419,7 @@ def test_context_includes_pending_tasks(
         user_id=1,
         timezone="Asia/Kolkata",
     )
-    task_section = sections[3]
+    task_section = sections[1]
 
     assert task_section.section_type == "tasks"
     assert task_section.items[0].source_id == task.id
@@ -315,7 +459,7 @@ def test_context_excludes_completed_and_archived_tasks(
         timezone="Asia/Kolkata",
     )
 
-    assert sections[3].items == []
+    assert sections[1].items == []
 
 
 def test_context_includes_due_reminders(
@@ -342,7 +486,7 @@ def test_context_includes_due_reminders(
         user_id=1,
         timezone="Asia/Kolkata",
     )
-    reminder_section = sections[4]
+    reminder_section = sections[3]
 
     assert reminder_section.section_type == "reminders"
     assert reminder_section.items[0].source_id == reminder.id

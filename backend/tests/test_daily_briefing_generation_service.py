@@ -125,7 +125,8 @@ def test_generate_briefing_trims_to_word_limit() -> None:
         sections=sample_sections(),
     )
 
-    assert len(text.split()) == 300
+    assert len(text.split()) <= 220
+    assert text.endswith(".")
     
 def test_generate_briefing_preserves_paragraph_breaks() -> None:
     fake_provider = FakeLLMProvider(
@@ -142,3 +143,23 @@ def test_generate_briefing_preserves_paragraph_breaks() -> None:
 
     assert "\n\n" in text
     assert "Needs attention first:" in text
+
+
+def test_generate_briefing_removes_markdown_formatting() -> None:
+    fake_provider = FakeLLMProvider(
+        "**Today's Highlights**\n- Submit the report.\n\n### Next\n* Read email."
+    )
+    service = DailyBriefingGenerationService(
+        llm_provider=fake_provider,
+    )
+
+    text = service.generate_briefing_text(
+        briefing_date=date(2026, 6, 25),
+        sections=sample_sections(),
+    )
+
+    assert "*" not in text
+    assert "#" not in text
+    assert "- Submit" not in text
+    assert "Today's Highlights" in text
+    assert "Submit the report." in text

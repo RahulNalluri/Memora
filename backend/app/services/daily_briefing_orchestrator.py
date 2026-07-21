@@ -20,8 +20,14 @@ from backend.app.services.daily_briefing import DailyBriefingService
 from backend.app.services.daily_briefing_context import (
     DailyBriefingContextService,
 )
+from backend.app.services.daily_briefing_email_refresh import (
+    DailyBriefingEmailRefreshService,
+)
 from backend.app.services.daily_briefing_generation import (
     DailyBriefingGenerationService,
+)
+from backend.app.services.daily_briefing_preference import (
+    DailyBriefingPreferenceService,
 )
 from backend.app.services.notification import NotificationService
 
@@ -37,6 +43,7 @@ class DailyBriefingContextBuilder(Protocol):
         self,
         *,
         briefing_date: date,
+        email_account_ids: list[int] | None = None,
         user_id: int | None = None,
         timezone: str = "UTC",
     ) -> list[DailyBriefingSection]:
@@ -59,6 +66,16 @@ class DailyBriefingTextGenerator(Protocol):
         pass
 
 
+class DailyBriefingEmailRefresher(Protocol):
+    def refresh_accounts(
+        self,
+        *,
+        email_account_ids: list[int],
+        user_id: int,
+    ):
+        pass
+
+
 @dataclass(slots=True)
 class DailyBriefingRunResult:
     briefing: DailyBriefing
@@ -74,7 +91,9 @@ class DailyBriefingOrchestratorService:
         briefing_service: DailyBriefingService | None = None,
         context_service: DailyBriefingContextBuilder | None = None,
         generation_service: DailyBriefingTextGenerator | None = None,
+        email_refresh_service: DailyBriefingEmailRefresher | None = None,
         notification_service: NotificationService | None = None,
+        preference_service: DailyBriefingPreferenceService | None = None,
     ) -> None:
         self.db = db
         self.settings = get_settings()
@@ -83,8 +102,15 @@ class DailyBriefingOrchestratorService:
         self.generation_service = (
             generation_service or DailyBriefingGenerationService()
         )
+        self.email_refresh_service = (
+            email_refresh_service
+            or DailyBriefingEmailRefreshService(db=db)
+        )
         self.notification_service = (
             notification_service or NotificationService(db=db)
+        )
+        self.preference_service = (
+            preference_service or DailyBriefingPreferenceService(db=db)
         )
 
     def generate_daily_briefing(
@@ -93,9 +119,15 @@ class DailyBriefingOrchestratorService:
         briefing_date: date,
         user_id: int | None = None,
         timezone: str = "UTC",
+        notification_channel: str = "in_app",
         force_regenerate: bool = False,
     ) -> DailyBriefingRunResult:
         resolved_user_id = user_id or self.settings.default_user_id
+        resolved_notification_channel = (
+            "browser"
+            if notification_channel == "push"
+            else notification_channel
+        )
 
         existing = self.briefing_service.get_by_date(
             briefing_date=briefing_date,
@@ -124,8 +156,27 @@ class DailyBriefingOrchestratorService:
                 reused_existing_briefing=True,
             )
 
+        preference = self.preference_service.get_preference(
+            user_id=resolved_user_id
+        )
+        selected_email_account_ids = (
+            [
+                account.id
+                for account in preference.selected_email_accounts
+            ]
+            if preference is not None
+            else None
+        )
+
+        if selected_email_account_ids:
+            self.email_refresh_service.refresh_accounts(
+                email_account_ids=selected_email_account_ids,
+                user_id=resolved_user_id,
+            )
+
         sections = self.context_service.build_context(
             briefing_date=briefing_date,
+            email_account_ids=selected_email_account_ids,
             user_id=resolved_user_id,
             timezone=timezone,
         )
@@ -174,11 +225,12 @@ class DailyBriefingOrchestratorService:
                     f"{briefing_date.isoformat()} is ready."
                 ),
                 notification_type="daily_briefing",
-                notification_channel="in_app",
+                notification_channel=resolved_notification_channel,
                 priority="medium",
                 notification_metadata={
                     "briefing_id": generated.id,
                     "briefing_date": briefing_date.isoformat(),
+                    "requested_channel": notification_channel,
                 },
                 user_id=resolved_user_id,
             )

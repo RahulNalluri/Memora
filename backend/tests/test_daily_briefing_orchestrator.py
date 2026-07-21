@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 import pytest
 from sqlalchemy import create_engine
@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.db.base import Base
 from backend.app.db.init_db import seed_default_user
-from backend.app.db.models import DailyBriefing, Notification
+from backend.app.db.models import DailyBriefing, EmailAccount, Notification
 from backend.app.schemas.daily_briefing import (
     DailyBriefingSection,
     DailyBriefingSourceItem,
@@ -15,14 +15,19 @@ from backend.app.services.daily_briefing import DailyBriefingService
 from backend.app.services.daily_briefing_orchestrator import (
     DailyBriefingOrchestratorService,
 )
+from backend.app.services.daily_briefing_preference import (
+    DailyBriefingPreferenceService,
+)
 
 
 class FakeContextService:
     def __init__(self) -> None:
         self.calls = 0
+        self.last_kwargs = None
 
     def build_context(self, **kwargs):
         self.calls += 1
+        self.last_kwargs = kwargs
         return [
             DailyBriefingSection(
                 section_type="tasks",
@@ -59,6 +64,14 @@ class FakeGenerationService:
 class FailingGenerationService:
     def generate_briefing_text(self, **kwargs):
         raise RuntimeError("LLM failed")
+
+
+class FakeEmailRefreshService:
+    def __init__(self) -> None:
+        self.calls = []
+
+    def refresh_accounts(self, **kwargs):
+        self.calls.append(kwargs)
 
 
 @pytest.fixture()
@@ -115,6 +128,67 @@ def test_orchestrator_generates_briefing_and_notification(
     )
     assert context_service.calls == 1
     assert generation_service.calls == 1
+
+
+def test_orchestrator_uses_preference_email_account_selection(
+    db_session: Session,
+) -> None:
+    account = EmailAccount(
+        user_id=1,
+        provider="gmail",
+        email_address="briefing@example.com",
+        status="active",
+    )
+    db_session.add(account)
+    db_session.commit()
+    db_session.refresh(account)
+    DailyBriefingPreferenceService(db_session).create_preference(
+        delivery_time=time(7, 0),
+        selected_email_account_ids=[account.id],
+        user_id=1,
+    )
+    context_service = FakeContextService()
+    email_refresh_service = FakeEmailRefreshService()
+    service = DailyBriefingOrchestratorService(
+        db=db_session,
+        context_service=context_service,
+        email_refresh_service=email_refresh_service,
+        generation_service=FakeGenerationService(),
+    )
+
+    service.generate_daily_briefing(
+        briefing_date=date(2026, 6, 25),
+        user_id=1,
+        timezone="Asia/Kolkata",
+    )
+
+    assert context_service.last_kwargs is not None
+    assert context_service.last_kwargs["email_account_ids"] == [account.id]
+    assert email_refresh_service.calls == [
+        {"email_account_ids": [account.id], "user_id": 1}
+    ]
+
+
+def test_orchestrator_maps_push_preference_to_browser_notification(
+    db_session: Session,
+) -> None:
+    service = DailyBriefingOrchestratorService(
+        db=db_session,
+        context_service=FakeContextService(),
+        generation_service=FakeGenerationService(),
+    )
+
+    result = service.generate_daily_briefing(
+        briefing_date=date(2026, 6, 25),
+        notification_channel="push",
+        user_id=1,
+    )
+
+    assert result.notification is not None
+    assert result.notification.notification_channel == "browser"
+    assert result.notification.notification_metadata[
+        "requested_channel"
+    ] == "push"
 
 
 def test_orchestrator_reuses_existing_generated_briefing(

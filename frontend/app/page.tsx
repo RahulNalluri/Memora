@@ -37,7 +37,8 @@ import {
   Sun,
   Target,
   TimerReset,
-  Unplug
+  Unplug,
+  X
 } from "lucide-react";
 import { authenticatedFetch } from "@/lib/auth";
 
@@ -141,6 +142,36 @@ type DailyBriefingRunResponse = {
   notification_id?: number | null;
   created_new_briefing: boolean;
   reused_existing_briefing: boolean;
+};
+
+type DailyBriefingPreference = {
+  id: number;
+  user_id: number;
+  delivery_time: string;
+  timezone: string;
+  schedule_type: "daily" | "weekdays";
+  enabled: boolean;
+  notification_channel: "in_app" | "push" | "email";
+  selected_email_accounts: EmailAccount[];
+  last_generated_at?: string | null;
+  next_run_at?: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type NotificationRead = {
+  id: number;
+  title: string;
+  message: string;
+  notification_type: string;
+  notification_channel: string;
+  status: "pending" | "delivered" | "read" | "archived" | "failed" | string;
+  priority: "low" | "medium" | "high" | "urgent" | string;
+  created_at: string;
+  delivered_at?: string | null;
+  read_at?: string | null;
+  error_message?: string | null;
+  notification_metadata?: Record<string, unknown> | null;
 };
 
 type HabitRead = {
@@ -335,6 +366,9 @@ const DEFAULT_TIMEZONE = "Asia/Kolkata";
 const API_REQUEST_TIMEOUT_MS = 30000;
 const CHAT_REQUEST_TIMEOUT_MS = 65000;
 const DOCUMENT_UPLOAD_TIMEOUT_MS = 180000;
+const DAILY_BRIEFING_GENERATION_TIMEOUT_MS = 120000;
+const NOTIFICATION_POLL_INTERVAL_MS = 30_000;
+const SHOWN_BROWSER_NOTIFICATIONS_KEY = "memora-shown-browser-notifications";
 
 const modules: Array<{ label: ModuleLabel; icon: IconType }> = [
   { label: "Chat", icon: Sparkles },
@@ -348,6 +382,16 @@ const modules: Array<{ label: ModuleLabel; icon: IconType }> = [
   { label: "Birthdays", icon: Cake },
   { label: "Admin", icon: Shield }
 ];
+
+const DAILY_BRIEFING_SECTION_ORDER: Record<string, number> = {
+  emails: 0,
+  tasks: 1,
+  habits: 2,
+  reminders: 3,
+  birthdays: 4,
+  watchlist: 5,
+  memories: 6
+};
 
 const sessionItems = [
   "Current conversation",
@@ -368,6 +412,27 @@ export default function Home() {
   const [chatSending, setChatSending] = useState(false);
   const [chatUploading, setChatUploading] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notifications, setNotifications] = useState<NotificationRead[]>([]);
+  const [notificationsLoading, setNotificationsLoading] = useState(true);
+  const [notificationsError, setNotificationsError] = useState<string | null>(
+    null
+  );
+
+  const loadNotifications = useCallback(async () => {
+    try {
+      const nextNotifications = await apiGet<NotificationRead[]>(
+        "/notifications?include_archived=false&include_expired=false&limit=50"
+      );
+      setNotifications(nextNotifications);
+      setNotificationsError(null);
+      showForegroundBrowserNotifications(nextNotifications);
+    } catch (caughtError) {
+      setNotificationsError(errorMessage(caughtError, "notifications"));
+    } finally {
+      setNotificationsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     const introTimer = window.setTimeout(() => {
@@ -376,6 +441,16 @@ export default function Home() {
 
     return () => window.clearTimeout(introTimer);
   }, []);
+
+  useEffect(() => {
+    void loadNotifications();
+    const pollTimer = window.setInterval(
+      () => void loadNotifications(),
+      NOTIFICATION_POLL_INTERVAL_MS
+    );
+
+    return () => window.clearInterval(pollTimer);
+  }, [loadNotifications]);
 
   const nextTheme = theme === "dark" ? "light" : "dark";
 
@@ -389,16 +464,22 @@ export default function Home() {
       <div className="relative z-10 flex min-h-screen lg:h-screen lg:overflow-hidden">
         <Sidebar
           activeModule={activeModule}
+          notificationCount={unreadNotificationCount(notifications)}
+          notificationsOpen={notificationsOpen}
           theme={theme}
           nextTheme={nextTheme}
           setActiveModule={setActiveModule}
+          setNotificationsOpen={setNotificationsOpen}
           setTheme={setTheme}
         />
 
         <section className="flex min-h-0 min-w-0 flex-1 flex-col">
           <MobileHeader
+            notificationCount={unreadNotificationCount(notifications)}
+            notificationsOpen={notificationsOpen}
             theme={theme}
             nextTheme={nextTheme}
+            setNotificationsOpen={setNotificationsOpen}
             setTheme={setTheme}
           />
 
@@ -407,7 +488,7 @@ export default function Home() {
               {activeModule === "Emails" ? (
                 <EmailWorkspace />
               ) : activeModule === "Daily Briefing" ? (
-                <DailyBriefingWorkspace />
+                <DailyBriefingWorkspace setActiveModule={setActiveModule} />
               ) : activeModule === "Habits" ? (
                 <HabitWorkspace />
               ) : activeModule === "Documents" ? (
@@ -441,6 +522,19 @@ export default function Home() {
           </div>
         </section>
       </div>
+
+      <NotificationCenter
+        error={notificationsError}
+        loading={notificationsLoading}
+        notifications={notifications}
+        open={notificationsOpen}
+        onClose={() => setNotificationsOpen(false)}
+        onRefresh={loadNotifications}
+        onOpenDailyBriefing={() => {
+          setActiveModule("Daily Briefing");
+          setNotificationsOpen(false);
+        }}
+      />
     </main>
   );
 }
@@ -457,26 +551,39 @@ function LogoIntro() {
 
 function Sidebar({
   activeModule,
+  notificationCount,
+  notificationsOpen,
   theme,
   nextTheme,
   setActiveModule,
+  setNotificationsOpen,
   setTheme
 }: {
   activeModule: ModuleLabel;
+  notificationCount: number;
+  notificationsOpen: boolean;
   theme: ThemeMode;
   nextTheme: ThemeMode;
   setActiveModule: (module: ModuleLabel) => void;
+  setNotificationsOpen: (open: boolean) => void;
   setTheme: (theme: ThemeMode) => void;
 }) {
   return (
     <aside className="hidden h-screen w-[296px] shrink-0 flex-col border-r border-[var(--border-soft)] bg-[var(--sidebar-bg)] px-4 py-5 backdrop-blur-2xl lg:flex">
-      <div className="flex items-center justify-between px-2">
+      <div className="flex items-center justify-between gap-2 px-2">
         <MemoraLogo size="small" />
-        <ThemeToggle
-          theme={theme}
-          nextTheme={nextTheme}
-          setTheme={setTheme}
-        />
+        <div className="flex items-center gap-2">
+          <NotificationBell
+            count={notificationCount}
+            open={notificationsOpen}
+            onClick={() => setNotificationsOpen(!notificationsOpen)}
+          />
+          <ThemeToggle
+            theme={theme}
+            nextTheme={nextTheme}
+            setTheme={setTheme}
+          />
+        </div>
       </div>
 
       <nav className="mt-8 space-y-1">
@@ -1236,7 +1343,11 @@ function EmailEmptyState({ text }: { text: string }) {
   );
 }
 
-function DailyBriefingWorkspace() {
+function DailyBriefingWorkspace({
+  setActiveModule
+}: {
+  setActiveModule: (module: ModuleLabel) => void;
+}) {
   const [briefing, setBriefing] = useState<DailyBriefing | null>(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
@@ -1244,8 +1355,10 @@ function DailyBriefingWorkspace() {
   const [error, setError] = useState<string | null>(null);
   const [missingToday, setMissingToday] = useState(false);
 
-  async function loadBriefing() {
-    setLoading(true);
+  const loadBriefing = useCallback(async (showLoading = true) => {
+    if (showLoading) {
+      setLoading(true);
+    }
     setError(null);
     setMissingToday(false);
 
@@ -1266,9 +1379,11 @@ function DailyBriefingWorkspace() {
         setError(message);
       }
     } finally {
-      setLoading(false);
+      if (showLoading) {
+        setLoading(false);
+      }
     }
-  }
+  }, []);
 
   async function generateBriefing(forceRegenerate: boolean) {
     if (forceRegenerate) {
@@ -1284,7 +1399,8 @@ function DailyBriefingWorkspace() {
         {
           timezone: DEFAULT_TIMEZONE,
           force_regenerate: forceRegenerate
-        }
+        },
+        DAILY_BRIEFING_GENERATION_TIMEOUT_MS
       );
       setBriefing(result.briefing);
       setMissingToday(false);
@@ -1298,9 +1414,22 @@ function DailyBriefingWorkspace() {
 
   useEffect(() => {
     void loadBriefing();
-  }, []);
+    const refreshTimer = window.setInterval(
+      () => void loadBriefing(false),
+      NOTIFICATION_POLL_INTERVAL_MS
+    );
 
-  const sourceEntries = Object.entries(briefing?.source_counts ?? {});
+    return () => window.clearInterval(refreshTimer);
+  }, [loadBriefing]);
+
+  const orderedSections = [...(briefing?.sections ?? [])].sort(
+    (left, right) =>
+      (DAILY_BRIEFING_SECTION_ORDER[left.section_type] ?? 99) -
+      (DAILY_BRIEFING_SECTION_ORDER[right.section_type] ?? 99)
+  );
+  const visibleSections = orderedSections.filter(
+    (section) => section.items.length > 0
+  );
 
   return (
     <section className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain py-5">
@@ -1370,8 +1499,9 @@ function DailyBriefingWorkspace() {
         </div>
       ) : null}
 
-      <div className="mt-5 grid gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(300px,0.7fr)]">
-        <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-5 shadow-surface backdrop-blur-xl">
+      <DailyBriefingPreferencePanel />
+
+      <div className="mt-5 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-5 shadow-surface backdrop-blur-xl">
           {loading ? (
             <DailyBriefingEmptyState text="Loading today's briefing..." />
           ) : missingToday ? (
@@ -1402,112 +1532,423 @@ function DailyBriefingWorkspace() {
                   {briefing.error_message}
                 </div>
               ) : (
-                <div className="mt-5 whitespace-pre-line rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-4 text-sm leading-7 text-[var(--text-primary)]">
-                  {briefing.generated_text ||
-                    "This briefing has structured context but no generated text yet."}
+                <div className="mt-5 rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-4 text-sm text-[var(--text-primary)]">
+                  <div className="whitespace-pre-line leading-7">
+                    {briefing.generated_text ||
+                      "This briefing has structured context but no generated text yet."}
+                  </div>
+
+                  {visibleSections.length > 0 ? (
+                    <div className="mt-4 divide-y divide-[var(--border-soft)] border-t border-[var(--border-soft)]">
+                      {visibleSections.map((section) => (
+                        <DailyBriefingSectionCard
+                          key={`${section.section_type}-${section.title}`}
+                          section={section}
+                          onNavigate={setActiveModule}
+                        />
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
               )}
             </>
           ) : (
             <DailyBriefingEmptyState text="Generate a briefing to see today's plan here." />
           )}
-        </div>
-
-        <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-5 shadow-surface backdrop-blur-xl">
-          <h2 className="text-lg font-semibold text-[var(--text-strong)]">
-            Sources
-          </h2>
-          <p className="mt-1 text-sm text-[var(--text-muted)]">
-            What Memora used to prepare the briefing.
-          </p>
-
-          <div className="mt-4 space-y-3">
-            {sourceEntries.length === 0 ? (
-              <p className="text-sm text-[var(--text-muted)]">
-                Source counts appear after generation.
-              </p>
-            ) : (
-              sourceEntries.map(([source, count]) => (
-                <div
-                  key={source}
-                  className="flex items-center justify-between rounded-lg bg-[var(--surface)] px-3 py-2 text-sm"
-                >
-                  <span className="capitalize text-[var(--text-primary)]">
-                    {source.replaceAll("_", " ")}
-                  </span>
-                  <span className="font-semibold text-[var(--text-strong)]">
-                    {count}
-                  </span>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      </div>
-
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
-        {(briefing?.sections ?? []).length === 0 ? (
-          <DailyBriefingEmptyState text="Structured sections will appear here once a briefing exists." />
-        ) : (
-          briefing?.sections.map((section) => (
-            <DailyBriefingSectionCard
-              key={`${section.section_type}-${section.title}`}
-              section={section}
-            />
-          ))
-        )}
       </div>
     </section>
   );
 }
 
-function DailyBriefingSectionCard({
-  section
-}: {
-  section: DailyBriefingSection;
-}) {
+function DailyBriefingPreferencePanel() {
+  const [accounts, setAccounts] = useState<EmailAccount[]>([]);
+  const [preference, setPreference] =
+    useState<DailyBriefingPreference | null>(null);
+  const [deliveryTime, setDeliveryTime] = useState("07:00");
+  const [scheduleType, setScheduleType] =
+    useState<"daily" | "weekdays">("daily");
+  const [notificationChannel, setNotificationChannel] =
+    useState<"in_app" | "push" | "email">("in_app");
+  const [selectedAccountIds, setSelectedAccountIds] = useState<number[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [changingStatus, setChangingStatus] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [savedMessage, setSavedMessage] = useState<string | null>(null);
+
+  const applyPreference = useCallback(
+    (nextPreference: DailyBriefingPreference) => {
+      setPreference(nextPreference);
+      setDeliveryTime(nextPreference.delivery_time.slice(0, 5));
+      setScheduleType(nextPreference.schedule_type);
+      setNotificationChannel(nextPreference.notification_channel);
+      setSelectedAccountIds(
+        nextPreference.selected_email_accounts.map((account) => account.id)
+      );
+    },
+    []
+  );
+
+  const loadSetup = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+
+    try {
+      const activeAccounts = await apiGet<EmailAccount[]>(
+        "/emails/accounts?provider=gmail&status=active&include_archived=false&limit=100"
+      );
+      setAccounts(activeAccounts);
+
+      try {
+        const currentPreference = await apiGet<DailyBriefingPreference>(
+          "/daily-briefings/preferences"
+        );
+        applyPreference(currentPreference);
+      } catch (caughtError) {
+        const message = errorMessage(caughtError, "daily briefing settings");
+
+        if (message.toLowerCase().includes("not found")) {
+          setPreference(null);
+          setSelectedAccountIds([]);
+        } else {
+          throw caughtError;
+        }
+      }
+    } catch (caughtError) {
+      setError(errorMessage(caughtError, "daily briefing settings"));
+    } finally {
+      setLoading(false);
+    }
+  }, [applyPreference]);
+
+  useEffect(() => {
+    void loadSetup();
+  }, [loadSetup]);
+
+  function toggleAccount(accountId: number) {
+    setSelectedAccountIds((currentIds) =>
+      currentIds.includes(accountId)
+        ? currentIds.filter((id) => id !== accountId)
+        : [...currentIds, accountId]
+    );
+  }
+
+  async function savePreference(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+    setSavedMessage(null);
+
+    if (
+      notificationChannel === "push" &&
+      "Notification" in window &&
+      window.Notification.permission !== "granted"
+    ) {
+      const permission = await window.Notification.requestPermission();
+
+      if (permission !== "granted") {
+        setError(
+          "Browser notifications are blocked. Allow notifications or choose In Memora."
+        );
+        setSaving(false);
+        return;
+      }
+    }
+
+    const payload = {
+      delivery_time: `${deliveryTime}:00`,
+      timezone: DEFAULT_TIMEZONE,
+      schedule_type: scheduleType,
+      notification_channel: notificationChannel,
+      selected_email_account_ids: selectedAccountIds
+    };
+
+    try {
+      const nextPreference = preference
+        ? await apiPatch<DailyBriefingPreference>(
+            "/daily-briefings/preferences",
+            payload
+          )
+        : await apiPost<DailyBriefingPreference>(
+            "/daily-briefings/preferences",
+            { ...payload, enabled: true }
+          );
+      applyPreference(nextPreference);
+      setSavedMessage("Briefing schedule saved.");
+    } catch (caughtError) {
+      setError(errorMessage(caughtError, "daily briefing settings"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function changePreferenceStatus() {
+    if (!preference) {
+      return;
+    }
+
+    setChangingStatus(true);
+    setError(null);
+    setSavedMessage(null);
+
+    try {
+      const action = preference.enabled ? "pause" : "resume";
+      const nextPreference = await apiPost<DailyBriefingPreference>(
+        `/daily-briefings/preferences/${action}`,
+        {}
+      );
+      applyPreference(nextPreference);
+      setSavedMessage(
+        nextPreference.enabled
+          ? "Daily briefing resumed."
+          : "Daily briefing paused."
+      );
+    } catch (caughtError) {
+      setError(errorMessage(caughtError, "daily briefing settings"));
+    } finally {
+      setChangingStatus(false);
+    }
+  }
+
+  async function connectGmail() {
+    setError(null);
+
+    try {
+      const response = await apiGet<{ authorization_url: string }>(
+        "/emails/accounts/gmail/connect"
+      );
+      window.location.href = response.authorization_url;
+    } catch (caughtError) {
+      setError(errorMessage(caughtError, "Gmail connection"));
+    }
+  }
+
   return (
-    <article className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl">
-      <div className="flex items-start justify-between gap-3">
+    <section className="mt-5 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
-            {section.section_type}
+            Delivery settings
           </p>
-          <h3 className="mt-2 text-lg font-semibold text-[var(--text-strong)]">
-            {section.title}
-          </h3>
-          {section.summary ? (
-            <p className="mt-1 text-sm leading-6 text-[var(--text-muted)]">
-              {section.summary}
-            </p>
-          ) : null}
+          <h2 className="mt-2 text-lg font-semibold text-[var(--text-strong)]">
+            Morning briefing
+          </h2>
+          <p className="mt-1 text-sm text-[var(--text-muted)]">
+            Choose the Gmail accounts Memora may read and when your briefing should arrive.
+          </p>
         </div>
+        {preference ? (
+          <span className="w-fit rounded-full bg-[var(--surface)] px-2.5 py-1 text-xs font-semibold text-[var(--text-primary)]">
+            {preference.enabled ? "Active" : "Paused"}
+          </span>
+        ) : null}
+      </div>
+
+      {loading ? (
+        <div className="mt-4 flex items-center gap-2 text-sm text-[var(--text-muted)]">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Loading briefing settings...
+        </div>
+      ) : (
+        <form className="mt-4" onSubmit={savePreference}>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="text-sm text-[var(--text-secondary)]">
+              <span className="mb-1.5 block font-medium">Delivery time</span>
+              <input
+                type="time"
+                required
+                value={deliveryTime}
+                onChange={(event) => setDeliveryTime(event.target.value)}
+                className="h-10 w-full rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] px-3 text-[var(--text-strong)] outline-none focus:border-[var(--accent)]"
+              />
+              <span className="mt-1 block text-xs text-[var(--text-muted)]">
+                India Standard Time
+              </span>
+            </label>
+
+            <label className="text-sm text-[var(--text-secondary)]">
+              <span className="mb-1.5 block font-medium">Schedule</span>
+              <select
+                value={scheduleType}
+                onChange={(event) =>
+                  setScheduleType(event.target.value as "daily" | "weekdays")
+                }
+                className="h-10 w-full rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] px-3 text-[var(--text-strong)] outline-none focus:border-[var(--accent)]"
+              >
+                <option value="daily">Every day</option>
+                <option value="weekdays">Weekdays only</option>
+              </select>
+            </label>
+
+            <label className="text-sm text-[var(--text-secondary)]">
+              <span className="mb-1.5 block font-medium">Notify through</span>
+              <select
+                value={notificationChannel}
+                onChange={(event) =>
+                  setNotificationChannel(
+                    event.target.value as "in_app" | "push" | "email"
+                  )
+                }
+                className="h-10 w-full rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] px-3 text-[var(--text-strong)] outline-none focus:border-[var(--accent)]"
+              >
+                <option value="in_app">In Memora</option>
+                <option value="push">Push notification</option>
+                <option value="email" disabled>
+                  Email (provider not connected)
+                </option>
+              </select>
+            </label>
+          </div>
+
+          <fieldset className="mt-4">
+            <legend className="text-sm font-medium text-[var(--text-secondary)]">
+              Gmail accounts included
+            </legend>
+            {accounts.length === 0 ? (
+              <div className="mt-2 flex flex-col gap-3 rounded-lg bg-[var(--surface)] p-3 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-sm text-[var(--text-muted)]">
+                  Connect Gmail before including email intelligence in your briefing.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void connectGmail()}
+                  className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-[var(--send-bg)] px-3 text-sm font-medium text-[var(--send-text)]"
+                >
+                  <Inbox className="h-4 w-4" />
+                  Connect Gmail
+                </button>
+              </div>
+            ) : (
+              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                {accounts.map((account) => (
+                  <label
+                    key={account.id}
+                    className="flex cursor-pointer items-center gap-3 rounded-lg bg-[var(--surface)] px-3 py-2.5 text-sm"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selectedAccountIds.includes(account.id)}
+                      onChange={() => toggleAccount(account.id)}
+                      className="h-4 w-4 accent-[var(--accent)]"
+                    />
+                    <span className="min-w-0">
+                      <span className="block truncate font-medium text-[var(--text-strong)]">
+                        {account.display_name || account.email_address}
+                      </span>
+                      <span className="block truncate text-xs text-[var(--text-muted)]">
+                        {account.email_address}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </fieldset>
+
+          <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[var(--send-bg)] px-4 text-sm font-medium text-[var(--send-text)] disabled:opacity-60"
+            >
+              {saving ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Check className="h-4 w-4" />
+              )}
+              Save settings
+            </button>
+            {preference ? (
+              <button
+                type="button"
+                onClick={() => void changePreferenceStatus()}
+                disabled={changingStatus}
+                className="inline-flex h-10 items-center justify-center rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] px-4 text-sm font-medium text-[var(--text-primary)] disabled:opacity-60"
+              >
+                {changingStatus
+                  ? "Updating..."
+                  : preference.enabled
+                    ? "Pause briefing"
+                    : "Resume briefing"}
+              </button>
+            ) : null}
+            {preference?.next_run_at ? (
+              <span className="text-xs text-[var(--text-muted)]">
+                Next briefing: {formatDateTime(preference.next_run_at)}
+              </span>
+            ) : null}
+          </div>
+        </form>
+      )}
+
+      {error ? (
+        <p className="mt-3 text-sm text-[var(--text-primary)]">{error}</p>
+      ) : null}
+      {savedMessage ? (
+        <p className="mt-3 text-sm text-[var(--text-secondary)]">
+          {savedMessage}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+function DailyBriefingSectionCard({
+  section,
+  onNavigate
+}: {
+  section: DailyBriefingSection;
+  onNavigate: (module: ModuleLabel) => void;
+}) {
+  return (
+    <section className="py-4 first:pt-4 last:pb-0">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-sm font-semibold text-[var(--text-strong)]">
+          {section.title}
+        </h3>
         <span className="rounded-full bg-[var(--surface)] px-2.5 py-1 text-xs font-semibold text-[var(--text-primary)]">
           {section.items.length}
         </span>
       </div>
 
-      <div className="mt-4 space-y-3">
-        {section.items.length === 0 ? (
-          <p className="rounded-lg bg-[var(--surface)] px-3 py-3 text-sm text-[var(--text-muted)]">
-            No items in this section.
-          </p>
-        ) : (
-          section.items.map((item) => (
-            <DailyBriefingItemRow
-              key={`${item.source_type}-${item.source_id ?? item.source_external_id}-${item.title}`}
-              item={item}
-            />
-          ))
-        )}
+      <div className="mt-2 divide-y divide-[var(--border-soft)]">
+        {section.items.map((item) => (
+          <DailyBriefingItemRow
+            key={`${item.source_type}-${item.source_id ?? item.source_external_id}-${item.title}`}
+            item={item}
+            onNavigate={onNavigate}
+          />
+        ))}
       </div>
-    </article>
+    </section>
   );
 }
 
-function DailyBriefingItemRow({ item }: { item: DailyBriefingItem }) {
+function DailyBriefingItemRow({
+  item,
+  onNavigate
+}: {
+  item: DailyBriefingItem;
+  onNavigate: (module: ModuleLabel) => void;
+}) {
+  const briefingKind =
+    typeof item.metadata?.briefing_kind === "string"
+      ? item.metadata.briefing_kind
+      : null;
+  const isEmail = item.source_type === "emails";
+  const moduleTarget: ModuleLabel | null =
+    item.source_type === "tasks"
+      ? "Tasks"
+      : item.source_type === "habits"
+        ? "Habits"
+        : item.source_type === "reminders"
+          ? "Reminders"
+          : item.source_type === "birthdays"
+            ? "Birthdays"
+            : null;
+
   return (
-    <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-3">
+    <div className="py-3 first:pt-1 last:pb-0">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold text-[var(--text-strong)]">
@@ -1525,10 +1966,21 @@ function DailyBriefingItemRow({ item }: { item: DailyBriefingItem }) {
             target="_blank"
             rel="noreferrer"
             aria-label={`Open ${item.title}`}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-[var(--border-soft)] text-[var(--text-muted)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--text-strong)]"
+            className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--border-soft)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--text-strong)]"
           >
+            {isEmail ? "Open email" : "Open"}
             <ExternalLink className="h-4 w-4" />
           </a>
+        ) : moduleTarget ? (
+          <button
+            type="button"
+            aria-label={`Open ${moduleTarget}`}
+            onClick={() => onNavigate(moduleTarget)}
+            className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--border-soft)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--text-strong)]"
+          >
+            View
+            <ChevronRight className="h-4 w-4" />
+          </button>
         ) : null}
       </div>
 
@@ -1536,6 +1988,11 @@ function DailyBriefingItemRow({ item }: { item: DailyBriefingItem }) {
         <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 capitalize">
           {item.priority}
         </span>
+        {briefingKind ? (
+          <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 capitalize">
+            {briefingKind}
+          </span>
+        ) : null}
         {item.due_at ? (
           <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1">
             Due {formatDateTime(item.due_at)}
@@ -3597,13 +4054,192 @@ function DocumentVaultEmptyState({ text }: { text: string }) {
   );
 }
 
+function NotificationBell({
+  count,
+  open,
+  onClick
+}: {
+  count: number;
+  open: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={open ? "Close notifications" : "Open notifications"}
+      aria-expanded={open}
+      onClick={onClick}
+      className="relative grid h-10 w-10 place-items-center rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] text-[var(--text-strong)] transition hover:bg-[var(--surface-hover)]"
+    >
+      <Bell className="h-5 w-5" />
+      {count > 0 ? (
+        <span className="absolute -right-1 -top-1 grid min-h-5 min-w-5 place-items-center rounded-full bg-[var(--send-bg)] px-1 text-[10px] font-bold text-[var(--send-text)]">
+          {count > 99 ? "99+" : count}
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
+function NotificationCenter({
+  error,
+  loading,
+  notifications,
+  open,
+  onClose,
+  onOpenDailyBriefing,
+  onRefresh
+}: {
+  error: string | null;
+  loading: boolean;
+  notifications: NotificationRead[];
+  open: boolean;
+  onClose: () => void;
+  onOpenDailyBriefing: () => void;
+  onRefresh: () => Promise<void>;
+}) {
+  const [busyId, setBusyId] = useState<number | null>(null);
+
+  if (!open) {
+    return null;
+  }
+
+  async function openNotification(notification: NotificationRead) {
+    setBusyId(notification.id);
+
+    try {
+      if (notification.status !== "read") {
+        await apiPatch(`/notifications/${notification.id}`, {
+          action: "mark_read"
+        });
+      }
+      await onRefresh();
+
+      if (notification.notification_type === "daily_briefing") {
+        onOpenDailyBriefing();
+      }
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-40 flex justify-end bg-black/30 backdrop-blur-sm">
+      <button
+        type="button"
+        aria-label="Close notifications"
+        className="absolute inset-0 cursor-default"
+        onClick={onClose}
+      />
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-label="Notifications"
+        className="relative flex h-full w-full max-w-md flex-col border-l border-[var(--border-soft)] bg-[var(--sidebar-bg)] p-4 shadow-2xl"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
+              Notifications
+            </p>
+            <h2 className="mt-1 text-xl font-semibold text-[var(--text-strong)]">
+              What needs your attention
+            </h2>
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              aria-label="Refresh notifications"
+              onClick={() => void onRefresh()}
+              className="grid h-10 w-10 place-items-center rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)]"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+            </button>
+            <button
+              type="button"
+              aria-label="Close notifications"
+              onClick={onClose}
+              className="grid h-10 w-10 place-items-center rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)]"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+
+        {error ? (
+          <div className="mt-4 flex items-start gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-3 text-sm text-[var(--text-primary)]">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
+            <span>{error}</span>
+          </div>
+        ) : null}
+
+        <div className="mt-4 min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain">
+          {loading && notifications.length === 0 ? (
+            <DailyBriefingEmptyState text="Loading notifications..." />
+          ) : notifications.length === 0 ? (
+            <DailyBriefingEmptyState text="You have no notifications yet." />
+          ) : (
+            notifications.map((notification) => {
+              const unread = !["read", "archived"].includes(
+                notification.status
+              );
+
+              return (
+                <button
+                  key={notification.id}
+                  type="button"
+                  disabled={busyId === notification.id}
+                  onClick={() => void openNotification(notification)}
+                  className={`w-full rounded-lg border p-3 text-left transition hover:bg-[var(--surface-hover)] disabled:opacity-60 ${
+                    unread
+                      ? "border-[var(--border-soft)] bg-[var(--surface-soft)]"
+                      : "border-transparent bg-[var(--surface)] opacity-75"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <p className="text-sm font-semibold text-[var(--text-strong)]">
+                      {notification.title}
+                    </p>
+                    {unread ? (
+                      <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" />
+                    ) : null}
+                  </div>
+                  <p className="mt-1 text-sm leading-6 text-[var(--text-secondary)]">
+                    {notification.message}
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-2 text-xs capitalize text-[var(--text-muted)]">
+                    <span>{notification.notification_type.replaceAll("_", " ")}</span>
+                    <span>{notification.status}</span>
+                    <span>{formatDateTime(notification.created_at)}</span>
+                  </div>
+                  {notification.status === "failed" && notification.error_message ? (
+                    <p className="mt-2 text-xs text-[var(--text-muted)]">
+                      {notification.error_message}
+                    </p>
+                  ) : null}
+                </button>
+              );
+            })
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}
+
 function MobileHeader({
+  notificationCount,
+  notificationsOpen,
   theme,
   nextTheme,
+  setNotificationsOpen,
   setTheme
 }: {
+  notificationCount: number;
+  notificationsOpen: boolean;
   theme: ThemeMode;
   nextTheme: ThemeMode;
+  setNotificationsOpen: (open: boolean) => void;
   setTheme: (theme: ThemeMode) => void;
 }) {
   return (
@@ -3623,13 +4259,11 @@ function MobileHeader({
             nextTheme={nextTheme}
             setTheme={setTheme}
           />
-          <button
-            type="button"
-            aria-label="Open notifications"
-            className="grid h-10 w-10 place-items-center rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] text-[var(--text-strong)]"
-          >
-            <Bell className="h-5 w-5" />
-          </button>
+          <NotificationBell
+            count={notificationCount}
+            open={notificationsOpen}
+            onClick={() => setNotificationsOpen(!notificationsOpen)}
+          />
         </div>
       </div>
     </header>
@@ -3935,6 +4569,64 @@ function formatBirthdayDate(month: number, day: number): string {
     day: "numeric",
     month: "long"
   }).format(new Date(2000, month - 1, day));
+}
+
+function unreadNotificationCount(notifications: NotificationRead[]): number {
+  return notifications.filter(
+    (notification) =>
+      notification.status !== "read" && notification.status !== "archived"
+  ).length;
+}
+
+function showForegroundBrowserNotifications(
+  notifications: NotificationRead[]
+): void {
+  if (
+    !("Notification" in window) ||
+    window.Notification.permission !== "granted"
+  ) {
+    return;
+  }
+
+  let shownIds: number[] = [];
+
+  try {
+    const storedValue = window.localStorage.getItem(
+      SHOWN_BROWSER_NOTIFICATIONS_KEY
+    );
+    shownIds = storedValue ? (JSON.parse(storedValue) as number[]) : [];
+  } catch {
+    shownIds = [];
+  }
+
+  const shownIdSet = new Set(shownIds);
+  const recentCutoff = Date.now() - 5 * 60 * 1000;
+
+  for (const notification of notifications) {
+    if (
+      notification.notification_channel !== "browser" ||
+      shownIdSet.has(notification.id) ||
+      Date.parse(notification.created_at) < recentCutoff ||
+      ["read", "archived", "failed"].includes(notification.status)
+    ) {
+      continue;
+    }
+
+    const browserNotification = new window.Notification(notification.title, {
+      body: notification.message,
+      tag: `memora-notification-${notification.id}`
+    });
+    browserNotification.onclick = () => {
+      window.focus();
+      browserNotification.close();
+    };
+    shownIdSet.add(notification.id);
+  }
+
+  window.localStorage.setItem(
+    SHOWN_BROWSER_NOTIFICATIONS_KEY,
+    JSON.stringify(Array.from(shownIdSet).slice(-200))
+  );
 }
 
 function formatDateTime(value: string): string {

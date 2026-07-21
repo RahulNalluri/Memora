@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -40,6 +40,44 @@ VALID_EMAIL_MESSAGE_CATEGORIES = {
     "spam",
     "other",
 }
+DAILY_BRIEFING_OPPORTUNITY_TERMS = (
+    "internship",
+    "job opportunity",
+    "job application",
+    "interview",
+    "career opportunity",
+    "scholarship",
+    "admission",
+    "hackathon",
+    "hiring",
+    "offer letter",
+    "application deadline",
+    "assessment invitation",
+)
+
+
+def daily_briefing_email_kind(message: EmailMessage) -> str:
+    searchable_text = " ".join(
+        value
+        for value in (
+            message.subject,
+            message.summary,
+            message.snippet,
+            message.importance_reason,
+        )
+        if value
+    ).casefold()
+
+    if any(
+        term in searchable_text
+        for term in DAILY_BRIEFING_OPPORTUNITY_TERMS
+    ):
+        return "opportunity"
+
+    if message.category == "promotion":
+        return "offer"
+
+    return "important"
 
 
 class EmailServiceError(Exception):
@@ -1120,6 +1158,7 @@ class EmailService:
     def list_daily_briefing_messages(
         self,
         *,
+        email_account_ids: list[int] | None = None,
         received_after: datetime | None = None,
         received_before: datetime | None = None,
         limit: int = 10,
@@ -1127,16 +1166,53 @@ class EmailService:
     ) -> list[EmailMessage]:
         resolved_user_id = user_id or self.settings.default_user_id
 
-        query = self.db.query(EmailMessage).filter(
-            EmailMessage.user_id == resolved_user_id,
-            EmailMessage.status != "archived",
-            EmailMessage.category != "spam",
-            or_(
-                EmailMessage.is_action_required.is_(True),
-                EmailMessage.category == "important",
-                EmailMessage.importance_score >= 7,
-            ),
+        if email_account_ids is not None and not email_account_ids:
+            return []
+
+        opportunity_filters = [
+            column.ilike(f"%{term}%")
+            for term in DAILY_BRIEFING_OPPORTUNITY_TERMS
+            for column in (
+                EmailMessage.subject,
+                EmailMessage.summary,
+                EmailMessage.snippet,
+                EmailMessage.importance_reason,
+            )
+        ]
+        opportunity_match = or_(*opportunity_filters)
+
+        query = (
+            self.db.query(EmailMessage)
+            .join(
+                EmailAccount,
+                EmailAccount.id == EmailMessage.email_account_id,
+            )
+            .filter(
+                EmailMessage.user_id == resolved_user_id,
+                EmailAccount.user_id == resolved_user_id,
+                EmailAccount.status == "active",
+                EmailMessage.status != "archived",
+                EmailMessage.category != "spam",
+                or_(
+                    EmailMessage.is_action_required.is_(True),
+                    and_(
+                        EmailMessage.status == "unread",
+                        or_(
+                            EmailMessage.category == "important",
+                            EmailMessage.category == "promotion",
+                            EmailMessage.importance_score >= 7,
+                            opportunity_match,
+                        ),
+                    ),
+                ),
+            )
         )
+
+        if email_account_ids is not None:
+            normalized_account_ids = list(dict.fromkeys(email_account_ids))
+            query = query.filter(
+                EmailMessage.email_account_id.in_(normalized_account_ids)
+            )
 
         if received_after is not None:
             query = query.filter(
@@ -1151,6 +1227,7 @@ class EmailService:
         return (
             query.order_by(
                 EmailMessage.is_action_required.desc(),
+                opportunity_match.desc(),
                 EmailMessage.importance_score.desc(),
                 EmailMessage.action_due_at.asc().nullslast(),
                 EmailMessage.received_at.desc(),

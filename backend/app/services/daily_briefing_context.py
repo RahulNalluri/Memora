@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Callable
 
 from sqlalchemy.orm import Session
@@ -15,12 +15,16 @@ from backend.app.schemas.daily_briefing import (
     DailyBriefingSourceItem,
 )
 from backend.app.services.birthday import BirthdayService
-from backend.app.services.email import EmailService
+from backend.app.services.email import (
+    EmailService,
+    daily_briefing_email_kind,
+)
 from backend.app.services.habit_dashboard import HabitDashboardService
 
 logger = logging.getLogger(__name__)
 
 MAX_ITEMS_PER_SECTION = 10
+EMAIL_LOOKBACK_DAYS = 7
 
 
 class DailyBriefingContextService:
@@ -43,6 +47,7 @@ class DailyBriefingContextService:
         self,
         *,
         briefing_date: date,
+        email_account_ids: list[int] | None = None,
         user_id: int | None = None,
         timezone: str = "UTC",
     ) -> list[DailyBriefingSection]:
@@ -58,12 +63,13 @@ class DailyBriefingContextService:
                 DailyBriefingSectionType.EMAILS,
                 lambda: self._email_section(
                     briefing_date=briefing_date,
+                    email_account_ids=email_account_ids,
                     user_id=resolved_user_id,
                 ),
             ),
             (
-                DailyBriefingSectionType.BIRTHDAYS,
-                lambda: self._birthday_section(
+                DailyBriefingSectionType.TASKS,
+                lambda: self._task_section(
                     briefing_date=briefing_date,
                     user_id=resolved_user_id,
                 ),
@@ -77,15 +83,15 @@ class DailyBriefingContextService:
                 ),
             ),
             (
-                DailyBriefingSectionType.TASKS,
-                lambda: self._task_section(
+                DailyBriefingSectionType.REMINDERS,
+                lambda: self._reminder_section(
                     briefing_date=briefing_date,
                     user_id=resolved_user_id,
                 ),
             ),
             (
-                DailyBriefingSectionType.REMINDERS,
-                lambda: self._reminder_section(
+                DailyBriefingSectionType.BIRTHDAYS,
+                lambda: self._birthday_section(
                     briefing_date=briefing_date,
                     user_id=resolved_user_id,
                 ),
@@ -161,10 +167,14 @@ class DailyBriefingContextService:
         self,
         *,
         briefing_date: date,
+        email_account_ids: list[int] | None,
         user_id: int,
     ) -> DailyBriefingSection:
         emails = self.email_service.list_daily_briefing_messages(
-            received_after=self._start_of_day_aware(briefing_date),
+            email_account_ids=email_account_ids,
+            received_after=self._start_of_day_aware(
+                briefing_date - timedelta(days=EMAIL_LOOKBACK_DAYS - 1)
+            ),
             received_before=self._end_of_day_aware(briefing_date),
             limit=MAX_ITEMS_PER_SECTION,
             user_id=user_id,
@@ -201,6 +211,7 @@ class DailyBriefingContextService:
                     "has_attachments": email.has_attachments,
                     "attachment_count": email.attachment_count,
                     "provider_labels": email.provider_labels or [],
+                    "briefing_kind": daily_briefing_email_kind(email),
                 },
             )
             for email in emails
@@ -208,7 +219,7 @@ class DailyBriefingContextService:
 
         return self._build_section(
             section_type=DailyBriefingSectionType.EMAILS,
-            title="Important Emails",
+            title="Important emails and opportunities",
             items=items,
             summary=self._count_summary(
                 count=len(items),
@@ -282,9 +293,9 @@ class DailyBriefingContextService:
                 source_type=DailyBriefingSectionType.HABITS,
                 source_id=item.habit_id,
                 title=item.title,
-                summary=(
-                    f"{item.status}; streak "
-                    f"{item.current_streak}"
+                summary=self._habit_summary(
+                    status=str(item.status),
+                    current_streak=item.current_streak,
                 ),
                 priority=self._habit_priority(str(item.status)),
                 metadata={
@@ -307,7 +318,7 @@ class DailyBriefingContextService:
 
         return self._build_section(
             section_type=DailyBriefingSectionType.HABITS,
-            title="Habits",
+            title="Habits and streaks",
             items=items,
             summary=(
                 f"{dashboard.completed_due} completed, "
@@ -361,7 +372,7 @@ class DailyBriefingContextService:
 
         return self._build_section(
             section_type=DailyBriefingSectionType.TASKS,
-            title="Pending Work",
+            title="Tasks",
             items=items,
             summary=self._count_summary(
                 count=len(items),
@@ -410,7 +421,7 @@ class DailyBriefingContextService:
 
         return self._build_section(
             section_type=DailyBriefingSectionType.REMINDERS,
-            title="Due Reminders",
+            title="Reminders",
             items=items,
             summary=self._count_summary(
                 count=len(items),
@@ -516,6 +527,36 @@ class DailyBriefingContextService:
             return DailyBriefingPriority.MEDIUM
 
         return DailyBriefingPriority.LOW
+
+    def _habit_summary(
+        self,
+        *,
+        status: str,
+        current_streak: int,
+    ) -> str:
+        if status == "completed":
+            if current_streak > 0:
+                return (
+                    "Nice work. Completed today, and your "
+                    f"{current_streak}-day streak continues."
+                )
+            return "Nice work. Completed today."
+
+        if status == "pending":
+            if current_streak > 0:
+                return (
+                    "Still open today. Complete it to protect your "
+                    f"{current_streak}-day streak."
+                )
+            return "Still open today."
+
+        if status == "missed":
+            return "Missed for this period. You can begin again today."
+
+        if status == "skipped":
+            return "Skipped for this period without breaking the streak."
+
+        return status.replace("_", " ").capitalize()
 
     def _email_priority(
         self,
