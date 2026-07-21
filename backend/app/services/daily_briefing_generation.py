@@ -17,8 +17,8 @@ from backend.app.services.llm.provider import (
 
 logger = logging.getLogger(__name__)
 
-MAX_DAILY_BRIEFING_WORDS = 220
-MAX_DAILY_BRIEFING_CHARACTERS = 2500
+MAX_DAILY_BRIEFING_WORDS = 60
+MAX_DAILY_BRIEFING_CHARACTERS = 600
 
 
 class DailyBriefingGenerationServiceError(Exception):
@@ -77,7 +77,7 @@ class DailyBriefingGenerationService:
                     },
                 ],
                 temperature=0.2,
-                max_tokens=700,
+                max_tokens=160,
                 workload=LLMWorkload.BACKGROUND,
             )
         )

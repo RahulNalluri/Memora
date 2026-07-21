@@ -125,7 +125,7 @@ def test_generate_briefing_trims_to_word_limit() -> None:
         sections=sample_sections(),
     )
 
-    assert len(text.split()) <= 220
+    assert len(text.split()) <= 60
     assert text.endswith(".")
     
 def test_generate_briefing_preserves_paragraph_breaks() -> None:

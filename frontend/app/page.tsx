@@ -1532,14 +1532,13 @@ function DailyBriefingWorkspace({
                   {briefing.error_message}
                 </div>
               ) : (
-                <div className="mt-5 rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-4 text-sm text-[var(--text-primary)]">
-                  <div className="whitespace-pre-line leading-7">
-                    {briefing.generated_text ||
-                      "This briefing has structured context but no generated text yet."}
+                <div className="mt-5 rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] p-4 text-sm text-[var(--text-primary)] sm:p-5">
+                  <div className="border-b border-[var(--border-soft)] pb-4 text-[15px] leading-7 text-[var(--text-primary)]">
+                    {dailyBriefingGreeting(briefing.generated_text)}
                   </div>
 
                   {visibleSections.length > 0 ? (
-                    <div className="mt-4 divide-y divide-[var(--border-soft)] border-t border-[var(--border-soft)]">
+                    <div className="divide-y divide-[var(--border-soft)]">
                       {visibleSections.map((section) => (
                         <DailyBriefingSectionCard
                           key={`${section.section_type}-${section.title}`}
@@ -1548,7 +1547,11 @@ function DailyBriefingWorkspace({
                         />
                       ))}
                     </div>
-                  ) : null}
+                  ) : (
+                    <p className="text-sm leading-6 text-[var(--text-muted)]">
+                      Nothing needs your attention in today&apos;s briefing.
+                    </p>
+                  )}
                 </div>
               )}
             </>
@@ -1902,10 +1905,22 @@ function DailyBriefingSectionCard({
 }) {
   return (
     <section className="py-4 first:pt-4 last:pb-0">
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="text-sm font-semibold text-[var(--text-strong)]">
-          {section.title}
-        </h3>
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 items-start gap-2.5">
+          <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center text-[var(--accent)]">
+            <DailyBriefingSectionIcon sectionType={section.section_type} />
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-[var(--text-strong)]">
+              {section.title}
+            </h3>
+            {section.summary ? (
+              <p className="mt-0.5 text-xs leading-5 text-[var(--text-muted)]">
+                {section.summary}
+              </p>
+            ) : null}
+          </div>
+        </div>
         <span className="rounded-full bg-[var(--surface)] px-2.5 py-1 text-xs font-semibold text-[var(--text-primary)]">
           {section.items.length}
         </span>
@@ -1935,59 +1950,41 @@ function DailyBriefingItemRow({
     typeof item.metadata?.briefing_kind === "string"
       ? item.metadata.briefing_kind
       : null;
-  const isEmail = item.source_type === "emails";
-  const moduleTarget: ModuleLabel | null =
-    item.source_type === "tasks"
-      ? "Tasks"
-      : item.source_type === "habits"
-        ? "Habits"
-        : item.source_type === "reminders"
-          ? "Reminders"
-          : item.source_type === "birthdays"
-            ? "Birthdays"
-            : null;
+  const isCompletedHabit =
+    item.source_type === "habits" && item.metadata?.status === "completed";
+  const currentStreak =
+    typeof item.metadata?.current_streak === "number"
+      ? item.metadata.current_streak
+      : null;
+  const showPriority = item.priority === "urgent" || item.priority === "high";
 
   return (
     <div className="py-3 first:pt-1 last:pb-0">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="truncate text-sm font-semibold text-[var(--text-strong)]">
-            {item.title}
-          </p>
+          <div className="flex items-center gap-2">
+            {isCompletedHabit ? (
+              <Check className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+            ) : null}
+            <p className="truncate text-sm font-semibold text-[var(--text-strong)]">
+              {item.title}
+            </p>
+          </div>
           {item.summary ? (
             <p className="mt-1 line-clamp-2 text-sm leading-6 text-[var(--text-secondary)]">
               {item.summary}
             </p>
           ) : null}
         </div>
-        {item.url ? (
-          <a
-            href={item.url}
-            target="_blank"
-            rel="noreferrer"
-            aria-label={`Open ${item.title}`}
-            className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--border-soft)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--text-strong)]"
-          >
-            {isEmail ? "Open email" : "Open"}
-            <ExternalLink className="h-4 w-4" />
-          </a>
-        ) : moduleTarget ? (
-          <button
-            type="button"
-            aria-label={`Open ${moduleTarget}`}
-            onClick={() => onNavigate(moduleTarget)}
-            className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--border-soft)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--text-strong)]"
-          >
-            View
-            <ChevronRight className="h-4 w-4" />
-          </button>
-        ) : null}
+        <DailyBriefingItemAction item={item} onNavigate={onNavigate} />
       </div>
 
-      <div className="mt-3 flex flex-wrap gap-2 text-xs text-[var(--text-muted)]">
-        <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 capitalize">
-          {item.priority}
-        </span>
+      <div className="mt-2 flex flex-wrap gap-2 text-xs text-[var(--text-muted)]">
+        {showPriority ? (
+          <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 capitalize text-[var(--text-primary)]">
+            {item.priority}
+          </span>
+        ) : null}
         {briefingKind ? (
           <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 capitalize">
             {briefingKind}
@@ -1998,9 +1995,91 @@ function DailyBriefingItemRow({
             Due {formatDateTime(item.due_at)}
           </span>
         ) : null}
+        {isCompletedHabit && currentStreak ? (
+          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-soft)] px-2 py-1">
+            <Flame className="h-3.5 w-3.5" />
+            {currentStreak}-day streak
+          </span>
+        ) : null}
       </div>
     </div>
   );
+}
+
+function DailyBriefingItemAction({
+  item,
+  onNavigate
+}: {
+  item: DailyBriefingItem;
+  onNavigate: (module: ModuleLabel) => void;
+}) {
+  const moduleTarget = dailyBriefingModuleTarget(item.source_type);
+
+  if (item.url) {
+    return (
+      <a
+        href={item.url}
+        target="_blank"
+        rel="noreferrer"
+        aria-label={`Open ${item.title}`}
+        className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--border-soft)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--text-strong)]"
+      >
+        {item.source_type === "emails" ? "Open email" : "Open"}
+        <ExternalLink className="h-4 w-4" />
+      </a>
+    );
+  }
+
+  if (!moduleTarget) {
+    return null;
+  }
+
+  return (
+    <button
+      type="button"
+      aria-label={`Open ${moduleTarget}`}
+      onClick={() => onNavigate(moduleTarget)}
+      className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--border-soft)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--text-strong)]"
+    >
+      View
+      <ChevronRight className="h-4 w-4" />
+    </button>
+  );
+}
+
+function DailyBriefingSectionIcon({
+  sectionType
+}: {
+  sectionType: string;
+}) {
+  const Icon =
+    sectionType === "emails"
+      ? Inbox
+      : sectionType === "tasks"
+        ? Target
+        : sectionType === "habits"
+          ? Flame
+          : sectionType === "reminders"
+            ? Clock3
+            : sectionType === "birthdays"
+              ? Cake
+              : Clapperboard;
+
+  return <Icon className="h-4 w-4" />;
+}
+
+function dailyBriefingModuleTarget(
+  sourceType: string
+): ModuleLabel | null {
+  return sourceType === "tasks"
+    ? "Tasks"
+    : sourceType === "habits"
+      ? "Habits"
+      : sourceType === "reminders"
+        ? "Reminders"
+        : sourceType === "birthdays"
+          ? "Birthdays"
+          : null;
 }
 
 function DailyBriefingEmptyState({ text }: { text: string }) {
@@ -4554,6 +4633,31 @@ function errorMessage(error: unknown, fallbackContext = "email intelligence"): s
   }
 
   return `Something went wrong while loading ${fallbackContext}.`;
+}
+
+function dailyBriefingGreeting(value?: string | null): string {
+  const fallback =
+    "Good morning. Here is what needs your attention today.";
+
+  if (!value?.trim()) {
+    return fallback;
+  }
+
+  const normalized = value.replace(/\s+/g, " ").trim();
+  const categoryHeading = normalized.match(
+    /\s(?:Important emails(?: and opportunities)?|Emails|Tasks|Habits(?: and streaks)?|Reminders|Birthdays|Watchlist)(?=\s|:)/i
+  );
+  const greetingOnly = categoryHeading?.index
+    ? normalized.slice(0, categoryHeading.index).trim()
+    : normalized;
+  const sentences = greetingOnly.match(/[^.!?]+[.!?]+|[^.!?]+$/g);
+  const greeting = sentences?.slice(0, 2).join(" ").trim() || fallback;
+
+  if (greeting.length <= 280) {
+    return greeting;
+  }
+
+  return `${greeting.slice(0, 277).trimEnd()}...`;
 }
 
 function formatDate(value: string): string {
