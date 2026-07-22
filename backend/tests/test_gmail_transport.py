@@ -3,7 +3,10 @@ from __future__ import annotations
 import httpx
 
 from backend.app.core.config import Settings
-from backend.app.services.gmail_oauth import GmailTokenBundle
+from backend.app.services.gmail_oauth import (
+    GmailOAuthTokenExchangeError,
+    GmailTokenBundle,
+)
 from backend.app.services.gmail_transport import GmailHTTPTransport
 
 
@@ -41,6 +44,11 @@ class FakeOAuthClient:
             scope="https://www.googleapis.com/auth/gmail.readonly",
             token_type="Bearer",
         )
+
+
+class RejectedOAuthClient:
+    def refresh_access_token(self, *, refresh_token):
+        raise GmailOAuthTokenExchangeError("invalid_grant")
 
 
 class FakeHTTPClient:
@@ -178,3 +186,28 @@ def test_transport_raises_gmail_transport_error_for_provider_failure() -> None:
         assert "rate limited" in str(error)
     else:
         raise AssertionError("Expected Gmail transport failure")
+
+
+def test_transport_requests_reconnect_when_refresh_token_is_rejected() -> None:
+    client = FakeHTTPClient(
+        [httpx.Response(401, json={"error": {"message": "expired"}})]
+    )
+    transport = GmailHTTPTransport(
+        settings=make_settings(),
+        token_vault=FakeTokenVault(token_bundle()),
+        oauth_client=RejectedOAuthClient(),
+        client=client,
+    )
+
+    try:
+        transport.list_account_messages(
+            account=FakeEmailAccount(),
+            gmail_user_id="me",
+            page_token=None,
+            max_results=10,
+        )
+    except Exception as error:
+        assert error.status_code == 401
+        assert "Reconnect Gmail" in str(error)
+    else:
+        raise AssertionError("Expected Gmail reconnect failure")

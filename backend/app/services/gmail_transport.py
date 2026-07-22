@@ -218,7 +218,7 @@ class GmailHTTPTransport(GmailAPITransport):
             )
         except GmailOAuthTokenExchangeError as error:
             raise GmailTransportError(
-                "Gmail OAuth token refresh failed.",
+                "Gmail authorization expired or was revoked. Reconnect Gmail.",
                 status_code=401,
             ) from error
 

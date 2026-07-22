@@ -359,8 +359,26 @@ type ChatThreadMessage = {
   document?: ChatReturnedDocument | null;
 };
 
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000";
+const API_BASE_URL = resolveApiBaseUrl();
+
+function resolveApiBaseUrl(): string {
+  const configuredUrl = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
+
+  if (configuredUrl) {
+    return configuredUrl.replace(/\/$/, "");
+  }
+
+  if (typeof window !== "undefined") {
+    const backendHostname =
+      window.location.hostname === "localhost"
+        ? "127.0.0.1"
+        : window.location.hostname;
+
+    return `${window.location.protocol}//${backendHostname}:8000`;
+  }
+
+  return "http://127.0.0.1:8000";
+}
 
 const DEFAULT_TIMEZONE = "Asia/Kolkata";
 const API_REQUEST_TIMEOUT_MS = 30000;
@@ -1061,8 +1079,11 @@ function EmailWorkspace() {
     setError(null);
 
     try {
+      const loginHint = primaryAccount?.email_address
+        ? `?login_hint=${encodeURIComponent(primaryAccount.email_address)}`
+        : "";
       const response = await apiGet<{ authorization_url: string }>(
-        "/emails/accounts/gmail/connect"
+        `/emails/accounts/gmail/connect${loginHint}`
       );
       window.location.href = response.authorization_url;
     } catch (caughtError) {
@@ -1120,6 +1141,8 @@ function EmailWorkspace() {
     ["Today", stats?.today_count ?? 0],
     ["Archived", stats?.archived_count ?? 0]
   ];
+  const reconnectRequired =
+    error?.toLowerCase().includes("reconnect gmail") ?? false;
 
   return (
     <section className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain py-5">
@@ -1189,6 +1212,17 @@ function EmailWorkspace() {
                   )}
                   Sync Gmail
                 </button>
+                {reconnectRequired ? (
+                  <button
+                    type="button"
+                    onClick={() => void connectGmail()}
+                    disabled={syncing || disconnecting}
+                    className="inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--send-bg)] px-3 text-sm font-medium text-[var(--send-text)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <Inbox className="h-4 w-4" />
+                    Reconnect Gmail
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => void disconnectGmail()}
@@ -4589,7 +4623,7 @@ async function apiFetch(
 
     if (error instanceof TypeError) {
       throw new Error(
-        "Cannot reach the Memora backend. Check that it is running and try again.",
+        `Cannot reach the Memora backend at ${API_BASE_URL}. Check that it is running and try again.`,
       );
     }
 

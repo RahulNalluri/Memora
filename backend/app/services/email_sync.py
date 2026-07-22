@@ -332,6 +332,9 @@ class EmailSyncService:
                 )
                 self.sleep(delay_seconds)
 
+            except EmailProviderSyncError:
+                raise
+
             except Exception as error:
                 logger.exception(
                     "Email provider fetch failed",

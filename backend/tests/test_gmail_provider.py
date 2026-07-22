@@ -63,13 +63,19 @@ def test_gmail_mapper_maps_message_to_sync_payload() -> None:
     assert payload.status == "unread"
     assert payload.category == "important"
     assert payload.importance_score == 8
-    assert payload.importance_reason == "Gmail marked this message as important."
+    assert payload.importance_reason == (
+        "The message requests action: please confirm."
+    )
+    assert payload.category_confidence == 0.95
+    assert payload.is_action_required is True
+    assert payload.summary == "Please confirm your availability."
     assert payload.has_attachments is True
     assert payload.attachment_count == 1
     assert payload.provider_labels == ["INBOX", "UNREAD", "IMPORTANT"]
     assert payload.email_metadata == {
         "gmail_thread_id": "thread-1",
         "gmail_history_cursor": "history-1",
+        "briefing_kind": "important",
     }
 
 
@@ -137,13 +143,32 @@ def test_gmail_mapper_skips_trash_messages() -> None:
 
 def test_gmail_mapper_maps_promotions_category() -> None:
     mapper = GmailMessageMapper()
-    raw_message = gmail_message(labels=["CATEGORY_PROMOTIONS"])
+    raw_message = gmail_message(
+        labels=["CATEGORY_PROMOTIONS"],
+        snippet="Save on your next purchase.",
+    )
 
     payload = mapper.to_sync_payload(raw_message)
 
     assert payload.category == "promotion"
     assert payload.importance_score == 2
     assert payload.status == "read"
+
+
+def test_gmail_mapper_detects_newsletter_opportunity() -> None:
+    mapper = GmailMessageMapper()
+    raw_message = gmail_message(
+        subject="Work at Adobe through University Hackathon",
+        snippet="Applications are open for an internship.",
+        labels=["INBOX", "UNREAD", "CATEGORY_UPDATES"],
+    )
+
+    payload = mapper.to_sync_payload(raw_message)
+
+    assert payload.category == "work"
+    assert payload.importance_score == 7
+    assert payload.importance_reason == "Detected an internship opportunity."
+    assert payload.email_metadata["briefing_kind"] == "opportunity"
 
 
 def test_gmail_mapper_maps_spam_category() -> None:
@@ -158,7 +183,10 @@ def test_gmail_mapper_maps_spam_category() -> None:
 
 def test_gmail_mapper_maps_social_as_personal() -> None:
     mapper = GmailMessageMapper()
-    raw_message = gmail_message(labels=["CATEGORY_SOCIAL"])
+    raw_message = gmail_message(
+        labels=["CATEGORY_SOCIAL"],
+        snippet="Someone mentioned you in a post.",
+    )
 
     payload = mapper.to_sync_payload(raw_message)
 

@@ -70,6 +70,8 @@ def create_message(
     importance_score: int = 9,
     is_action_required: bool = True,
     received_at: datetime | None = None,
+    summary: str = "Reply is needed for internship confirmation.",
+    snippet: str = "Please confirm your availability.",
 ):
     return service.create_message(
         email_account_id=email_account_id,
@@ -90,8 +92,8 @@ def create_message(
         ),
         is_action_required=is_action_required,
         action_due_at=aware_datetime(),
-        summary="Reply is needed for internship confirmation.",
-        snippet="Please confirm your availability.",
+        summary=summary,
+        snippet=snippet,
         email_url="https://mail.google.com/mail/u/0/#inbox/msg-123",
         has_attachments=True,
         attachment_count=1,
@@ -746,6 +748,28 @@ def test_daily_briefing_messages_include_unread_promotional_offers(
     messages = service.list_daily_briefing_messages(user_id=1)
 
     assert [message.id for message in messages] == [offer.id]
+
+
+def test_daily_briefing_excludes_generic_promotional_email(
+    db_session: Session,
+) -> None:
+    service = EmailService(db=db_session)
+    account = create_account(service)
+    create_message(
+        service,
+        email_account_id=account.id,
+        external_message_id="generic-promotion",
+        category="promotion",
+        importance_score=2,
+        is_action_required=False,
+        subject="A new way to use AI",
+        summary="Product news from this week.",
+        snippet="Read the latest product newsletter.",
+    )
+
+    messages = service.list_daily_briefing_messages(user_id=1)
+
+    assert messages == []
 
 
 def test_daily_briefing_excludes_read_mail_without_pending_action(

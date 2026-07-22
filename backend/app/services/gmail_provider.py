@@ -7,6 +7,7 @@ from email.utils import parsedate_to_datetime, parseaddr
 from typing import Any, Protocol
 
 from backend.app.db.models import EmailAccount
+from backend.app.services.email_intelligence import EmailIntelligenceService
 from backend.app.services.email_sync import (
     EmailProviderFetchRequest,
     EmailProviderFetchResult,
@@ -52,6 +53,9 @@ class GmailAPIClient(Protocol):
 @dataclass(slots=True)
 class GmailMessageMapper:
     default_category: str = "other"
+    intelligence_service: EmailIntelligenceService = field(
+        default_factory=EmailIntelligenceService
+    )
 
     def to_sync_payload(
         self,
@@ -78,23 +82,33 @@ class GmailMessageMapper:
             headers=headers,
         )
         attachment_count = self._attachment_count(raw_message)
+        label_category = self._category_from_labels(label_ids)
+        intelligence = self.intelligence_service.analyze(
+            subject=subject,
+            snippet=snippet,
+            label_category=label_category,
+            label_importance_score=self._importance_score_from_labels(
+                label_ids
+            ),
+            gmail_marked_important="IMPORTANT" in label_ids,
+        )
 
         return EmailSyncMessagePayload(
             external_message_id=message_id,
             thread_id=thread_id,
-            subject=subject,
+            subject=intelligence.subject,
             sender_name=sender_name,
             sender_email=sender_email,
             received_at=received_at,
-            category=self._category_from_labels(label_ids),
-            category_confidence=None,
+            category=intelligence.category,
+            category_confidence=intelligence.category_confidence,
             status=self._status_from_labels(label_ids),
-            importance_score=self._importance_score_from_labels(label_ids),
-            importance_reason=self._importance_reason_from_labels(label_ids),
-            is_action_required=False,
+            importance_score=intelligence.importance_score,
+            importance_reason=intelligence.importance_reason,
+            is_action_required=intelligence.is_action_required,
             action_due_at=None,
-            summary=None,
-            snippet=snippet,
+            summary=intelligence.summary,
+            snippet=intelligence.snippet,
             email_url=GMAIL_WEB_URL_TEMPLATE.format(message_id=message_id),
             has_attachments=attachment_count > 0,
             attachment_count=attachment_count,
@@ -104,6 +118,7 @@ class GmailMessageMapper:
                 "gmail_history_cursor": self._optional_text(
                     raw_message.get("historyId")
                 ),
+                "briefing_kind": intelligence.briefing_kind,
             },
         )
 
@@ -260,15 +275,6 @@ class GmailMessageMapper:
 
         return 3
 
-    def _importance_reason_from_labels(
-        self,
-        label_ids: list[str],
-    ) -> str | None:
-        if "IMPORTANT" in label_ids:
-            return "Gmail marked this message as important."
-
-        return None
-
     def _attachment_count(
         self,
         raw_message: dict[str, Any],
@@ -332,6 +338,8 @@ class GmailProviderClient:
                 query=self._query_from_since(request.since),
             )
         except EmailProviderRetryableError:
+            raise
+        except EmailProviderSyncError:
             raise
         except Exception as error:
             raise EmailProviderSyncError("Gmail message listing failed.") from error

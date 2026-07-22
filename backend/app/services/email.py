@@ -54,6 +54,18 @@ DAILY_BRIEFING_OPPORTUNITY_TERMS = (
     "application deadline",
     "assessment invitation",
 )
+DAILY_BRIEFING_OFFER_TERMS = (
+    "discount",
+    "coupon",
+    "cashback",
+    "limited-time offer",
+    "limited time offer",
+    "special offer",
+    "member offer",
+    "sale ends",
+    "save up to",
+    "free trial",
+)
 
 
 def daily_briefing_email_kind(message: EmailMessage) -> str:
@@ -74,7 +86,13 @@ def daily_briefing_email_kind(message: EmailMessage) -> str:
     ):
         return "opportunity"
 
-    if message.category == "promotion":
+    if (
+        message.category == "promotion"
+        and any(
+            term in searchable_text
+            for term in DAILY_BRIEFING_OFFER_TERMS
+        )
+    ):
         return "offer"
 
     return "important"
@@ -1180,6 +1198,19 @@ class EmailService:
             )
         ]
         opportunity_match = or_(*opportunity_filters)
+        offer_filters = [
+            column.ilike(f"%{term}%")
+            for term in DAILY_BRIEFING_OFFER_TERMS
+            for column in (
+                EmailMessage.subject,
+                EmailMessage.summary,
+                EmailMessage.snippet,
+            )
+        ]
+        offer_match = and_(
+            EmailMessage.category == "promotion",
+            or_(*offer_filters),
+        )
 
         query = (
             self.db.query(EmailMessage)
@@ -1199,7 +1230,7 @@ class EmailService:
                         EmailMessage.status == "unread",
                         or_(
                             EmailMessage.category == "important",
-                            EmailMessage.category == "promotion",
+                            offer_match,
                             EmailMessage.importance_score >= 7,
                             opportunity_match,
                         ),
@@ -1228,6 +1259,7 @@ class EmailService:
             query.order_by(
                 EmailMessage.is_action_required.desc(),
                 opportunity_match.desc(),
+                offer_match.desc(),
                 EmailMessage.importance_score.desc(),
                 EmailMessage.action_due_at.asc().nullslast(),
                 EmailMessage.received_at.desc(),
