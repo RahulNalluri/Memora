@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
 from backend.app.db.models import EmailAccount, EmailMessage
+from backend.app.services.email_intelligence import OPPORTUNITY_TERMS
 from backend.app.schemas.email import (
     EmailAccountCreateRequest,
     EmailMessageCreateRequest,
@@ -40,19 +41,10 @@ VALID_EMAIL_MESSAGE_CATEGORIES = {
     "spam",
     "other",
 }
-DAILY_BRIEFING_OPPORTUNITY_TERMS = (
-    "internship",
-    "job opportunity",
-    "job application",
+DAILY_BRIEFING_OPPORTUNITY_TERMS = OPPORTUNITY_TERMS + (
     "interview",
-    "career opportunity",
-    "scholarship",
     "admission",
-    "hackathon",
-    "hiring",
-    "offer letter",
     "application deadline",
-    "assessment invitation",
 )
 DAILY_BRIEFING_OFFER_TERMS = (
     "discount",

@@ -91,6 +91,17 @@ type EmailMessage = {
   email_url?: string | null;
 };
 
+type EmailSyncResponse = {
+  total_messages: number;
+  inserted_count: number;
+  updated_count: number;
+  skipped_count: number;
+  failed_count: number;
+  deleted_count: number;
+  page_count: number;
+  completed_successfully: boolean;
+};
+
 type AdminUserRead = {
   id: number;
   email: string;
@@ -1037,6 +1048,7 @@ function EmailWorkspace() {
   const [syncing, setSyncing] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
 
   const primaryAccount = accounts.find(
     (account) => account.provider === "gmail" && account.status !== "archived"
@@ -1098,13 +1110,25 @@ function EmailWorkspace() {
 
     setSyncing(true);
     setError(null);
+    setSyncMessage(null);
 
     try {
-      await apiPost(`/emails/accounts/${primaryAccount.id}/sync`, {
-        page_size: 25,
-        max_pages: 2,
-        max_retries: 2
-      });
+      const result = await apiPost<EmailSyncResponse>(
+        `/emails/accounts/${primaryAccount.id}/sync`,
+        {
+          page_size: 25,
+          max_pages: 2,
+          max_retries: 2
+        }
+      );
+      const changedCount = result.inserted_count + result.updated_count;
+      setSyncMessage(
+        result.completed_successfully
+          ? changedCount > 0
+            ? `Sync complete. ${changedCount} relevant email${changedCount === 1 ? "" : "s"} added or updated.`
+            : "Sync complete. No new opportunities today."
+          : `Sync finished with ${result.failed_count} failed email${result.failed_count === 1 ? "" : "s"}.`
+      );
       await loadEmailPanel(primaryAccount.id);
     } catch (caughtError) {
       setError(errorMessage(caughtError));
@@ -1192,6 +1216,11 @@ function EmailWorkspace() {
                   ? `Status: ${primaryAccount.status}`
                   : "Connect Gmail to start syncing email summaries."}
               </p>
+              {primaryAccount?.last_synced_at ? (
+                <p className="mt-1 text-xs text-[var(--text-muted)]">
+                  Last synced {formatDateTime(primaryAccount.last_synced_at)}
+                </p>
+              ) : null}
             </div>
             <Inbox className="h-6 w-6 text-[var(--accent)]" />
           </div>
@@ -1248,6 +1277,11 @@ function EmailWorkspace() {
               </button>
             )}
           </div>
+          {syncMessage ? (
+            <p className="mt-3 text-sm text-[var(--text-secondary)]">
+              {syncMessage}
+            </p>
+          ) : null}
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
@@ -1282,7 +1316,7 @@ function EmailWorkspace() {
             {loading ? (
               <EmailEmptyState text="Loading email intelligence..." />
             ) : messages.length === 0 ? (
-              <EmailEmptyState text="No important emails found yet." />
+              <EmailEmptyState text="No new opportunities today." />
             ) : (
               messages.map((message) => (
                 <EmailMessageCard key={message.id} message={message} />
@@ -1353,6 +1387,9 @@ function EmailMessageCard({ message }: { message: EmailMessage }) {
         {preview}
       </p>
       <div className="mt-3 flex flex-wrap gap-2 text-xs text-[var(--text-muted)]">
+        <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1">
+          {formatDateTime(message.received_at)}
+        </span>
         <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 capitalize">
           {message.category}
         </span>
@@ -1462,8 +1499,24 @@ function DailyBriefingWorkspace({
       (DAILY_BRIEFING_SECTION_ORDER[right.section_type] ?? 99)
   );
   const visibleSections = orderedSections.filter(
-    (section) => section.items.length > 0
+    (section) =>
+      section.items.length > 0 || section.section_type === "emails"
   );
+  const emailRefresh = briefing?.briefing_metadata?.email_refresh;
+  const refreshedEmailAccountIds =
+    emailRefresh &&
+    typeof emailRefresh === "object" &&
+    "refreshed_account_ids" in emailRefresh &&
+    Array.isArray(emailRefresh.refreshed_account_ids)
+      ? emailRefresh.refreshed_account_ids
+      : [];
+  const failedEmailAccountIds =
+    emailRefresh &&
+    typeof emailRefresh === "object" &&
+    "failed_account_ids" in emailRefresh &&
+    Array.isArray(emailRefresh.failed_account_ids)
+      ? emailRefresh.failed_account_ids
+      : [];
 
   return (
     <section className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain py-5">
@@ -1558,6 +1611,15 @@ function DailyBriefingWorkspace({
                       ? ` · Generated ${formatDateTime(briefing.generated_at)}`
                       : ""}
                   </p>
+                  {refreshedEmailAccountIds.length > 0 ? (
+                    <p className="mt-1 text-xs text-[var(--text-muted)]">
+                      Gmail refreshed before this briefing.
+                    </p>
+                  ) : failedEmailAccountIds.length > 0 ? (
+                    <p className="mt-1 text-xs text-[var(--text-muted)]">
+                      Gmail refresh failed. Cached emails were used.
+                    </p>
+                  ) : null}
                 </div>
               </div>
 
@@ -1961,13 +2023,21 @@ function DailyBriefingSectionCard({
       </div>
 
       <div className="mt-2 divide-y divide-[var(--border-soft)]">
-        {section.items.map((item) => (
-          <DailyBriefingItemRow
-            key={`${item.source_type}-${item.source_id ?? item.source_external_id}-${item.title}`}
-            item={item}
-            onNavigate={onNavigate}
-          />
-        ))}
+        {section.items.length > 0 ? (
+          section.items.map((item) => (
+            <DailyBriefingItemRow
+              key={`${item.source_type}-${item.source_id ?? item.source_external_id}-${item.title}`}
+              item={item}
+              onNavigate={onNavigate}
+            />
+          ))
+        ) : (
+          <p className="py-3 text-sm text-[var(--text-muted)]">
+            {section.section_type === "emails"
+              ? "No new opportunities today."
+              : "No items in this section."}
+          </p>
+        )}
       </div>
     </section>
   );
@@ -1991,6 +2061,20 @@ function DailyBriefingItemRow({
       ? item.metadata.current_streak
       : null;
   const showPriority = item.priority === "urgent" || item.priority === "high";
+  const emailSender =
+    item.source_type === "emails"
+      ? typeof item.metadata?.sender_name === "string" &&
+        item.metadata.sender_name.trim()
+        ? item.metadata.sender_name
+        : typeof item.metadata?.sender_email === "string"
+          ? item.metadata.sender_email
+          : null
+      : null;
+  const emailReceivedAt =
+    item.source_type === "emails" &&
+    typeof item.metadata?.received_at === "string"
+      ? item.metadata.received_at
+      : null;
 
   return (
     <div className="py-3 first:pt-1 last:pb-0">
@@ -2007,6 +2091,14 @@ function DailyBriefingItemRow({
           {item.summary ? (
             <p className="mt-1 line-clamp-2 text-sm leading-6 text-[var(--text-secondary)]">
               {item.summary}
+            </p>
+          ) : null}
+          {emailSender ? (
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              From {emailSender}
+              {emailReceivedAt
+                ? ` · ${formatDateTime(emailReceivedAt)}`
+                : ""}
             </p>
           ) : null}
         </div>

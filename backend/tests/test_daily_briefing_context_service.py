@@ -138,6 +138,7 @@ def test_context_includes_expected_sections(
         "birthdays",
         "watchlist",
     ]
+    assert sections[0].summary == "No new opportunities today."
 
 
 def test_context_includes_important_emails(
@@ -217,6 +218,10 @@ def test_context_includes_important_emails(
     )
     assert email_section.items[0].metadata["sender_email"] == (
         "careers@example.com"
+    )
+    assert email_section.items[0].metadata["sender_name"] == "Careers Team"
+    assert email_section.items[0].metadata["received_at"] == (
+        "2026-06-25T09:30:00"
     )
     assert email_section.items[0].metadata["is_action_required"] is True
     assert email_section.items[0].metadata["provider_labels"] == [

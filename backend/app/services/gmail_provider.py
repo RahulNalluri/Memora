@@ -26,6 +26,8 @@ SKIPPED_GMAIL_LABELS = {"DRAFT", "TRASH"}
 GMAIL_CAREER_QUERY = (
     '{job internship hiring career careers recruiter interview application '
     'assessment "job offer" "offer letter" placement hackathon scholarship '
+    'stipend fellowship apprenticeship trainee graduate competition '
+    '"coding challenge" "hiring challenge" "campus recruitment" '
     'discount coupon cashback "special offer" "limited time offer"}'
 )
 CAREER_SYNC_TERMS = OPPORTUNITY_TERMS + ("interview", "recruiting")

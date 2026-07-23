@@ -15,6 +15,9 @@ from backend.app.services.daily_briefing import DailyBriefingService
 from backend.app.services.daily_briefing_orchestrator import (
     DailyBriefingOrchestratorService,
 )
+from backend.app.services.daily_briefing_email_refresh import (
+    DailyBriefingEmailRefreshResult,
+)
 from backend.app.services.daily_briefing_preference import (
     DailyBriefingPreferenceService,
 )
@@ -72,6 +75,11 @@ class FakeEmailRefreshService:
 
     def refresh_accounts(self, **kwargs):
         self.calls.append(kwargs)
+        account_ids = kwargs["email_account_ids"]
+        return DailyBriefingEmailRefreshResult(
+            attempted_account_ids=account_ids,
+            refreshed_account_ids=account_ids,
+        )
 
 
 @pytest.fixture()
@@ -156,7 +164,7 @@ def test_orchestrator_uses_preference_email_account_selection(
         generation_service=FakeGenerationService(),
     )
 
-    service.generate_daily_briefing(
+    result = service.generate_daily_briefing(
         briefing_date=date(2026, 6, 25),
         user_id=1,
         timezone="Asia/Kolkata",
@@ -167,6 +175,11 @@ def test_orchestrator_uses_preference_email_account_selection(
     assert email_refresh_service.calls == [
         {"email_account_ids": [account.id], "user_id": 1}
     ]
+    assert result.briefing.briefing_metadata["email_refresh"] == {
+        "attempted_account_ids": [account.id],
+        "refreshed_account_ids": [account.id],
+        "failed_account_ids": [],
+    }
 
 
 def test_orchestrator_maps_push_preference_to_browser_notification(

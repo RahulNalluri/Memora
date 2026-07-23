@@ -168,11 +168,30 @@ class DailyBriefingOrchestratorService:
             else None
         )
 
+        email_refresh_result = None
         if selected_email_account_ids:
-            self.email_refresh_service.refresh_accounts(
+            email_refresh_result = self.email_refresh_service.refresh_accounts(
                 email_account_ids=selected_email_account_ids,
                 user_id=resolved_user_id,
             )
+
+        email_refresh_metadata = (
+            {
+                "attempted_account_ids": (
+                    email_refresh_result.attempted_account_ids
+                ),
+                "refreshed_account_ids": (
+                    email_refresh_result.refreshed_account_ids
+                ),
+                "failed_account_ids": email_refresh_result.failed_account_ids,
+            }
+            if email_refresh_result is not None
+            else {
+                "attempted_account_ids": [],
+                "refreshed_account_ids": [],
+                "failed_account_ids": [],
+            }
+        )
 
         sections = self.context_service.build_context(
             briefing_date=briefing_date,
@@ -193,6 +212,7 @@ class DailyBriefingOrchestratorService:
                 briefing_metadata={
                     "timezone": timezone,
                     "source": "daily_briefing_orchestrator",
+                    "email_refresh": email_refresh_metadata,
                 },
                 user_id=resolved_user_id,
             )
@@ -214,6 +234,7 @@ class DailyBriefingOrchestratorService:
                     "timezone": timezone,
                     "source": "daily_briefing_orchestrator",
                     "force_regenerate": force_regenerate,
+                    "email_refresh": email_refresh_metadata,
                 },
                 user_id=resolved_user_id,
             )

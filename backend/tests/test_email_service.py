@@ -731,6 +731,25 @@ def test_daily_briefing_messages_include_application_opportunities(
     assert [message.id for message in messages] == [opportunity.id]
 
 
+def test_daily_briefing_messages_include_stipend_opportunities(
+    db_session: Session,
+) -> None:
+    service = EmailService(db=db_session)
+    account = create_account(service)
+    opportunity = create_message(
+        service,
+        email_account_id=account.id,
+        external_message_id="stipend-opportunity",
+        category="newsletter",
+        importance_score=4,
+        subject="Earn stipend up to INR 25,000",
+    )
+
+    messages = service.list_daily_briefing_messages(user_id=1)
+
+    assert [message.id for message in messages] == [opportunity.id]
+
+
 def test_daily_briefing_messages_include_unread_promotional_offers(
     db_session: Session,
 ) -> None:

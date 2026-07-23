@@ -30,6 +30,30 @@ def test_intelligence_promotes_real_opportunity_without_requiring_action() -> No
     assert result.briefing_kind == "opportunity"
 
 
+def test_intelligence_recognizes_stipend_and_hiring_competition() -> None:
+    service = EmailIntelligenceService()
+
+    stipend_result = service.analyze(
+        subject="Earn a stipend up to INR 25,000",
+        snippet="Applications are open for students.",
+        label_category="newsletter",
+        label_importance_score=4,
+        gmail_marked_important=False,
+    )
+    competition_result = service.analyze(
+        subject="Campus hiring competition is now open",
+        snippet="Register before the deadline.",
+        label_category="newsletter",
+        label_importance_score=4,
+        gmail_marked_important=False,
+    )
+
+    assert stipend_result.category == "work"
+    assert stipend_result.briefing_kind == "opportunity"
+    assert competition_result.category == "work"
+    assert competition_result.briefing_kind == "opportunity"
+
+
 def test_intelligence_marks_explicit_action_request_as_important() -> None:
     result = EmailIntelligenceService().analyze(
         subject="Interview availability",

@@ -297,7 +297,9 @@ def test_gmail_provider_fetches_and_maps_messages() -> None:
     assert api_client.list_requests[0]["query"] == (
         'after:2026/06/27 {job internship hiring career careers recruiter '
         'interview application assessment "job offer" "offer letter" '
-        'placement hackathon scholarship discount coupon cashback '
+        'placement hackathon scholarship stipend fellowship apprenticeship '
+        'trainee graduate competition "coding challenge" "hiring challenge" '
+        '"campus recruitment" discount coupon cashback '
         '"special offer" "limited time offer"}'
     )
 

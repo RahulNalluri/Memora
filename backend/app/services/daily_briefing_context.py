@@ -221,10 +221,14 @@ class DailyBriefingContextService:
             section_type=DailyBriefingSectionType.EMAILS,
             title="Important emails and opportunities",
             items=items,
-            summary=self._count_summary(
-                count=len(items),
-                singular="important email",
-                plural="important emails",
+            summary=(
+                self._count_summary(
+                    count=len(items),
+                    singular="important email",
+                    plural="important emails",
+                )
+                if items
+                else "No new opportunities today."
             ),
         )
 
