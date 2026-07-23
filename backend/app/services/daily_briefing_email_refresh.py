@@ -11,8 +11,8 @@ from backend.app.services.email_sync import EmailSyncService
 
 logger = logging.getLogger(__name__)
 
-DAILY_BRIEFING_SYNC_PAGE_SIZE = 100
-DAILY_BRIEFING_SYNC_MAX_PAGES = 5
+DAILY_BRIEFING_SYNC_PAGE_SIZE = 25
+DAILY_BRIEFING_SYNC_MAX_PAGES = 2
 DAILY_BRIEFING_SYNC_MAX_RETRIES = 2
 
 

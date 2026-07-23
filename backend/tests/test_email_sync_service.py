@@ -8,6 +8,7 @@ from backend.app.db.base import Base
 from backend.app.db.init_db import seed_default_user
 from backend.app.services.email import EmailService
 from backend.app.services.email_sync import (
+    EmailIncrementalSyncCursorExpiredError,
     EmailProviderFetchRequest,
     EmailProviderFetchResult,
     EmailProviderRetryableError,
@@ -258,6 +259,108 @@ def test_sync_account_respects_max_pages(
     assert result.page_count == 1
     assert result.next_page_token == "page-2"
     assert result.sync_metadata["next_page_token"] == "page-2"
+
+
+def test_sync_account_archives_provider_deleted_messages(
+    db_session: Session,
+) -> None:
+    email_service = EmailService(db=db_session)
+    account = create_account(email_service)
+    message = email_service.create_message(
+        email_account_id=account.id,
+        external_message_id="deleted-msg",
+        subject="Deleted upstream",
+        sender_email="sender@example.com",
+        received_at=aware_datetime(),
+        user_id=1,
+    )
+    provider = FakeProvider(
+        [
+            EmailProviderFetchResult(
+                messages=[],
+                sync_token="cursor-new",
+                deleted_external_message_ids=["deleted-msg", "missing-msg"],
+            )
+        ]
+    )
+
+    result = EmailSyncService(
+        db=db_session,
+        email_service=email_service,
+    ).sync_account(
+        email_account_id=account.id,
+        provider_client=provider,
+        user_id=1,
+    )
+
+    db_session.refresh(message)
+    assert result.deleted_count == 1
+    assert message.status == "archived"
+    assert message.archived_at is not None
+
+
+def test_sync_account_falls_back_when_incremental_cursor_expires(
+    db_session: Session,
+) -> None:
+    class ExpiredThenFullProvider:
+        def __init__(self) -> None:
+            self.requests = []
+
+        def fetch_messages(self, request: EmailProviderFetchRequest):
+            self.requests.append(request)
+            if len(self.requests) == 1:
+                raise EmailIncrementalSyncCursorExpiredError("expired")
+            return EmailProviderFetchResult(
+                messages=[message_payload("msg-full")],
+                sync_token="cursor-fresh",
+            )
+
+    email_service = EmailService(db=db_session)
+    account = create_account(email_service)
+    provider = ExpiredThenFullProvider()
+
+    result = EmailSyncService(
+        db=db_session,
+        email_service=email_service,
+    ).sync_account(
+        email_account_id=account.id,
+        provider_client=provider,
+        user_id=1,
+    )
+
+    assert provider.requests[0].sync_token == "cursor-old"
+    assert provider.requests[1].sync_token is None
+    assert result.inserted_count == 1
+    assert result.sync_token == "cursor-fresh"
+
+
+def test_force_full_sync_ignores_saved_cursor(
+    db_session: Session,
+) -> None:
+    email_service = EmailService(db=db_session)
+    account = create_account(email_service)
+    provider = FakeProvider(
+        [
+            EmailProviderFetchResult(
+                messages=[message_payload("msg-full")],
+                sync_token="cursor-replaced",
+            )
+        ]
+    )
+
+    result = EmailSyncService(
+        db=db_session,
+        email_service=email_service,
+    ).sync_account(
+        email_account_id=account.id,
+        provider_client=provider,
+        force_full_sync=True,
+        user_id=1,
+    )
+
+    assert provider.requests[0].sync_token is None
+    assert provider.requests[0].page_token is None
+    assert result.sync_token == "cursor-replaced"
 
 
 def test_sync_account_retries_retryable_provider_error(

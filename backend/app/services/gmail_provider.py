@@ -7,7 +7,10 @@ from email.utils import parsedate_to_datetime, parseaddr
 from typing import Any, Protocol
 
 from backend.app.db.models import EmailAccount
-from backend.app.services.email_intelligence import EmailIntelligenceService
+from backend.app.services.email_intelligence import (
+    OPPORTUNITY_TERMS,
+    EmailIntelligenceService,
+)
 from backend.app.services.email_sync import (
     EmailProviderFetchRequest,
     EmailProviderFetchResult,
@@ -20,6 +23,22 @@ logger = logging.getLogger(__name__)
 
 GMAIL_WEB_URL_TEMPLATE = "https://mail.google.com/mail/u/0/#inbox/{message_id}"
 SKIPPED_GMAIL_LABELS = {"DRAFT", "TRASH"}
+GMAIL_CAREER_QUERY = (
+    '{job internship hiring career careers recruiter interview application '
+    'assessment "job offer" "offer letter" placement hackathon scholarship '
+    'discount coupon cashback "special offer" "limited time offer"}'
+)
+CAREER_SYNC_TERMS = OPPORTUNITY_TERMS + ("interview", "recruiting")
+OFFER_SYNC_TERMS = (
+    "discount",
+    "coupon",
+    "cashback",
+    "special offer",
+    "limited-time offer",
+    "limited time offer",
+    "sale ends",
+    "save up to",
+)
 
 
 class GmailProviderError(Exception):
@@ -47,6 +66,19 @@ class GmailAPIClient(Protocol):
         account: EmailAccount,
         message_id: str,
     ) -> dict[str, Any]:
+        pass
+
+    def list_history(
+        self,
+        *,
+        account: EmailAccount,
+        start_history_id: str,
+        page_token: str | None,
+        max_results: int,
+    ) -> dict[str, Any]:
+        pass
+
+    def get_profile(self, *, account: EmailAccount) -> dict[str, Any]:
         pass
 
 
@@ -330,6 +362,15 @@ class GmailProviderClient:
         self,
         request: EmailProviderFetchRequest,
     ) -> EmailProviderFetchResult:
+        if request.sync_token:
+            return self._fetch_incremental_messages(request)
+
+        return self._fetch_full_messages(request)
+
+    def _fetch_full_messages(
+        self,
+        request: EmailProviderFetchRequest,
+    ) -> EmailProviderFetchResult:
         try:
             list_response = self.api_client.list_messages(
                 account=request.account,
@@ -344,49 +385,25 @@ class GmailProviderClient:
         except Exception as error:
             raise EmailProviderSyncError("Gmail message listing failed.") from error
 
-        messages: list[EmailSyncMessagePayload] = []
-        failed_message_ids: list[str] = []
+        message_ids = self._message_ids(list_response.get("messages"))
+        messages, failed_message_ids = self._fetch_message_payloads(
+            account=request.account,
+            message_ids=message_ids,
+        )
+        next_page_token = self.mapper._optional_text(
+            list_response.get("nextPageToken")
+        )
+        sync_token = None
 
-        for item in list_response.get("messages") or []:
-            message_id = self.mapper._optional_text(item.get("id"))
-
-            if not message_id:
-                continue
-
-            try:
-                raw_message = self.api_client.get_message(
-                    account=request.account,
-                    message_id=message_id,
-                )
-                messages.append(self.mapper.to_sync_payload(raw_message))
-
-            except GmailMessageMappingError:
-                failed_message_ids.append(message_id)
-                logger.warning(
-                    "Gmail message skipped during mapping",
-                    extra={"gmail_message_id": message_id},
-                    exc_info=True,
-                )
-
-            except EmailProviderRetryableError:
-                raise
-
-            except Exception:
-                failed_message_ids.append(message_id)
-                logger.exception(
-                    "Gmail message fetch failed",
-                    extra={"gmail_message_id": message_id},
-                )
+        if not next_page_token:
+            sync_token = self._profile_history_id(request.account)
 
         return EmailProviderFetchResult(
             messages=messages,
-            next_page_token=self.mapper._optional_text(
-                list_response.get("nextPageToken")
-            ),
-            sync_token=self.mapper._optional_text(
-                list_response.get("historyId")
-            ),
+            next_page_token=next_page_token,
+            sync_token=sync_token,
             sync_metadata={
+                "gmail_sync_mode": "full",
                 "gmail_result_size_estimate": list_response.get(
                     "resultSizeEstimate"
                 ),
@@ -397,12 +414,179 @@ class GmailProviderClient:
             },
         )
 
+    def _fetch_incremental_messages(
+        self,
+        request: EmailProviderFetchRequest,
+    ) -> EmailProviderFetchResult:
+        try:
+            history_response = self.api_client.list_history(
+                account=request.account,
+                start_history_id=request.sync_token or "",
+                page_token=request.page_token,
+                max_results=request.limit,
+            )
+        except EmailProviderRetryableError:
+            raise
+        except EmailProviderSyncError:
+            raise
+        except Exception as error:
+            raise EmailProviderSyncError("Gmail history listing failed.") from error
+
+        changed_ids, deleted_ids = self._history_message_ids(history_response)
+        messages, failed_message_ids = self._fetch_message_payloads(
+            account=request.account,
+            message_ids=changed_ids,
+        )
+        next_page_token = self.mapper._optional_text(
+            history_response.get("nextPageToken")
+        )
+        latest_history_id = self.mapper._optional_text(
+            history_response.get("historyId")
+        )
+
+        return EmailProviderFetchResult(
+            messages=messages,
+            next_page_token=next_page_token,
+            sync_token=(
+                request.sync_token
+                if next_page_token
+                else latest_history_id or request.sync_token
+            ),
+            deleted_external_message_ids=deleted_ids,
+            sync_metadata={
+                "gmail_sync_mode": "incremental",
+                "gmail_history_events": len(history_response.get("history") or []),
+                "gmail_mapping_failures": failed_message_ids,
+            },
+            provider_metadata={"provider": "gmail"},
+        )
+
+    def _fetch_message_payloads(
+        self,
+        *,
+        account: EmailAccount,
+        message_ids: list[str],
+    ) -> tuple[list[EmailSyncMessagePayload], list[str]]:
+        messages: list[EmailSyncMessagePayload] = []
+        failed_message_ids: list[str] = []
+
+        for message_id in message_ids:
+            try:
+                raw_message = self.api_client.get_message(
+                    account=account,
+                    message_id=message_id,
+                )
+                payload = self.mapper.to_sync_payload(raw_message)
+                if self._is_career_message(payload):
+                    messages.append(payload)
+            except GmailMessageMappingError:
+                failed_message_ids.append(message_id)
+                logger.warning(
+                    "Gmail message skipped during mapping",
+                    extra={"gmail_message_id": message_id},
+                    exc_info=True,
+                )
+            except EmailProviderRetryableError:
+                raise
+            except Exception:
+                failed_message_ids.append(message_id)
+                logger.exception(
+                    "Gmail message fetch failed",
+                    extra={"gmail_message_id": message_id},
+                )
+
+        return messages, failed_message_ids
+
+    def _message_ids(self, items: Any) -> list[str]:
+        return list(
+            dict.fromkeys(
+                message_id
+                for item in items or []
+                if isinstance(item, dict)
+                if (message_id := self.mapper._optional_text(item.get("id")))
+            )
+        )
+
+    def _history_message_ids(
+        self,
+        response: dict[str, Any],
+    ) -> tuple[list[str], list[str]]:
+        changed: list[str] = []
+        deleted: list[str] = []
+
+        for history in response.get("history") or []:
+            if not isinstance(history, dict):
+                continue
+
+            for key in ("messagesAdded", "labelsAdded", "labelsRemoved"):
+                changed.extend(self._nested_history_ids(history.get(key)))
+
+            deleted.extend(
+                self._nested_history_ids(history.get("messagesDeleted"))
+            )
+
+            if not any(
+                history.get(key)
+                for key in (
+                    "messagesAdded",
+                    "messagesDeleted",
+                    "labelsAdded",
+                    "labelsRemoved",
+                )
+            ):
+                changed.extend(self._message_ids(history.get("messages")))
+
+        deleted_ids = list(dict.fromkeys(deleted))
+        deleted_set = set(deleted_ids)
+        changed_ids = [
+            message_id
+            for message_id in dict.fromkeys(changed)
+            if message_id not in deleted_set
+        ]
+        return changed_ids, deleted_ids
+
+    def _nested_history_ids(self, items: Any) -> list[str]:
+        return self._message_ids(
+            item.get("message")
+            for item in items or []
+            if isinstance(item, dict)
+        )
+
+    def _profile_history_id(self, account: EmailAccount) -> str | None:
+        try:
+            profile = self.api_client.get_profile(account=account)
+        except EmailProviderRetryableError:
+            raise
+        except EmailProviderSyncError:
+            raise
+        except Exception as error:
+            raise EmailProviderSyncError("Gmail profile fetch failed.") from error
+
+        return self.mapper._optional_text(profile.get("historyId"))
+
+    def _is_career_message(self, payload: EmailSyncMessagePayload) -> bool:
+        if payload.category == "spam":
+            return False
+
+        searchable_text = " ".join(
+            value
+            for value in (payload.subject, payload.snippet, payload.summary)
+            if value
+        ).casefold()
+        return any(
+            term in searchable_text
+            for term in CAREER_SYNC_TERMS + OFFER_SYNC_TERMS
+        )
+
     def _query_from_since(
         self,
         since: datetime | None,
-    ) -> str | None:
+    ) -> str:
         if since is None:
-            return None
+            return f"newer_than:30d {GMAIL_CAREER_QUERY}"
 
         resolved_since = since.astimezone(UTC)
-        return f"after:{resolved_since.strftime('%Y/%m/%d')}"
+        return (
+            f"after:{resolved_since.strftime('%Y/%m/%d')} "
+            f"{GMAIL_CAREER_QUERY}"
+        )

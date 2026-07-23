@@ -90,6 +90,28 @@ class GmailHTTPTransport(GmailAPITransport):
             },
         )
 
+    def list_user_history(
+        self,
+        *,
+        gmail_user_id: str,
+        start_history_id: str,
+        page_token: str | None,
+        max_results: int,
+    ) -> dict[str, Any]:
+        return self._list_history(
+            account_id=self._account_id_from_gmail_user_id(gmail_user_id),
+            gmail_user_id=gmail_user_id,
+            start_history_id=start_history_id,
+            page_token=page_token,
+            max_results=max_results,
+        )
+
+    def get_user_profile(self, *, gmail_user_id: str) -> dict[str, Any]:
+        return self._get_profile(
+            account_id=self._account_id_from_gmail_user_id(gmail_user_id),
+            gmail_user_id=gmail_user_id,
+        )
+
     def list_account_messages(
         self,
         *,
@@ -133,6 +155,70 @@ class GmailHTTPTransport(GmailAPITransport):
             params={
                 "format": "full",
             },
+        )
+
+    def list_account_history(
+        self,
+        *,
+        account: EmailAccount,
+        gmail_user_id: str,
+        start_history_id: str,
+        page_token: str | None,
+        max_results: int,
+    ) -> dict[str, Any]:
+        return self._list_history(
+            account_id=account.id,
+            gmail_user_id=gmail_user_id,
+            start_history_id=start_history_id,
+            page_token=page_token,
+            max_results=max_results,
+        )
+
+    def get_account_profile(
+        self,
+        *,
+        account: EmailAccount,
+        gmail_user_id: str,
+    ) -> dict[str, Any]:
+        return self._get_profile(
+            account_id=account.id,
+            gmail_user_id=gmail_user_id,
+        )
+
+    def _list_history(
+        self,
+        *,
+        account_id: int | None,
+        gmail_user_id: str,
+        start_history_id: str,
+        page_token: str | None,
+        max_results: int,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {
+            "startHistoryId": start_history_id,
+            "maxResults": max_results,
+        }
+        if page_token:
+            params["pageToken"] = page_token
+
+        return self._request_json(
+            method="GET",
+            url=f"{self.api_base_url}/users/{gmail_user_id}/history",
+            account_id=account_id,
+            params=params,
+        )
+
+    def _get_profile(
+        self,
+        *,
+        account_id: int | None,
+        gmail_user_id: str,
+    ) -> dict[str, Any]:
+        return self._request_json(
+            method="GET",
+            url=f"{self.api_base_url}/users/{gmail_user_id}/profile",
+            account_id=account_id,
+            params={},
         )
 
     def _request_json(

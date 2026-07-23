@@ -492,6 +492,7 @@ def sync_email_account(
             page_size=sync_request.page_size,
             max_pages=sync_request.max_pages,
             max_retries=sync_request.max_retries,
+            force_full_sync=sync_request.force_full_sync,
         )
 
         return _build_email_sync_response(result)

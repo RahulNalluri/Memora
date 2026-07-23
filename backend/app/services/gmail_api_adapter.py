@@ -6,6 +6,7 @@ from typing import Any, Protocol
 
 from backend.app.db.models import EmailAccount
 from backend.app.services.email_sync import (
+    EmailIncrementalSyncCursorExpiredError,
     EmailProviderRetryableError,
     EmailProviderSyncError,
 )
@@ -59,6 +60,23 @@ class GmailAPITransport(Protocol):
         *,
         gmail_user_id: str,
         message_id: str,
+    ) -> dict[str, Any]:
+        pass
+
+    def list_user_history(
+        self,
+        *,
+        gmail_user_id: str,
+        start_history_id: str,
+        page_token: str | None,
+        max_results: int,
+    ) -> dict[str, Any]:
+        pass
+
+    def get_user_profile(
+        self,
+        *,
+        gmail_user_id: str,
     ) -> dict[str, Any]:
         pass
 
@@ -147,6 +165,71 @@ class GmailAPIAdapter:
             )
             raise EmailProviderSyncError("Gmail get message failed.") from error
 
+    def list_history(
+        self,
+        *,
+        account: EmailAccount,
+        start_history_id: str,
+        page_token: str | None,
+        max_results: int,
+    ) -> dict[str, Any]:
+        transport = self._ready_transport(account=account)
+        gmail_user_id = self._gmail_user_id(account)
+
+        try:
+            if hasattr(transport, "list_account_history"):
+                return transport.list_account_history(
+                    account=account,
+                    gmail_user_id=gmail_user_id,
+                    start_history_id=start_history_id,
+                    page_token=page_token,
+                    max_results=max_results,
+                )
+
+            return transport.list_user_history(
+                gmail_user_id=gmail_user_id,
+                start_history_id=start_history_id,
+                page_token=page_token,
+                max_results=max_results,
+            )
+        except GmailTransportError as error:
+            self._raise_provider_error(
+                error=error,
+                operation="list_history",
+                account=account,
+            )
+        except Exception as error:
+            logger.exception(
+                "Gmail history listing failed",
+                extra={"email_account_id": account.id},
+            )
+            raise EmailProviderSyncError("Gmail history listing failed.") from error
+
+    def get_profile(self, *, account: EmailAccount) -> dict[str, Any]:
+        transport = self._ready_transport(account=account)
+        gmail_user_id = self._gmail_user_id(account)
+
+        try:
+            if hasattr(transport, "get_account_profile"):
+                return transport.get_account_profile(
+                    account=account,
+                    gmail_user_id=gmail_user_id,
+                )
+
+            return transport.get_user_profile(gmail_user_id=gmail_user_id)
+        except GmailTransportError as error:
+            self._raise_provider_error(
+                error=error,
+                operation="get_profile",
+                account=account,
+            )
+        except Exception as error:
+            logger.exception(
+                "Gmail profile fetch failed",
+                extra={"email_account_id": account.id},
+            )
+            raise EmailProviderSyncError("Gmail profile fetch failed.") from error
+
     def _ready_transport(
         self,
         *,
@@ -220,6 +303,11 @@ class GmailAPIAdapter:
                 str(error),
                 status_code=error.status_code,
                 retry_after_seconds=error.retry_after_seconds,
+            ) from error
+
+        if operation == "list_history" and error.status_code == 404:
+            raise EmailIncrementalSyncCursorExpiredError(
+                "Gmail history cursor expired; a full sync is required."
             ) from error
 
         logger.exception(

@@ -7,14 +7,21 @@ from dataclasses import dataclass
 
 OPPORTUNITY_TERMS = (
     "internship",
+    "job alert",
+    "job application",
+    "job offer",
     "job opportunity",
+    "career",
     "career opportunity",
     "hiring",
     "hackathon",
     "scholarship",
     "interview invitation",
+    "recruiter",
+    "application status",
     "assessment invitation",
     "offer letter",
+    "placement",
     "campus placement",
 )
 ACTION_TERMS = (

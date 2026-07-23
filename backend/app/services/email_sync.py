@@ -37,6 +37,10 @@ class EmailProviderSyncError(EmailSyncServiceError):
     pass
 
 
+class EmailIncrementalSyncCursorExpiredError(EmailProviderSyncError):
+    pass
+
+
 class EmailSyncCancelledError(EmailSyncServiceError):
     pass
 
@@ -165,6 +169,7 @@ class EmailSyncService:
         page_size: int = DEFAULT_EMAIL_SYNC_PAGE_SIZE,
         max_pages: int = DEFAULT_EMAIL_SYNC_MAX_PAGES,
         max_retries: int = DEFAULT_EMAIL_SYNC_MAX_RETRIES,
+        force_full_sync: bool = False,
         cancellation_check: Callable[[], bool] | None = None,
     ) -> EmailSyncResult:
         account = self.email_service.get_account(
@@ -182,13 +187,25 @@ class EmailSyncService:
         resolved_page_size = self._normalize_page_size(page_size)
         resolved_max_pages = self._normalize_max_pages(max_pages)
         resolved_max_retries = self._normalize_max_retries(max_retries)
-        resolved_since = since or self._as_aware_utc(account.last_synced_at)
         existing_sync_metadata = dict(account.sync_metadata or {})
         page_token = self._optional_string(
             existing_sync_metadata.get("next_page_token")
         )
         sync_token = self._optional_string(
             existing_sync_metadata.get("sync_cursor")
+        )
+        if force_full_sync:
+            page_token = None
+            sync_token = None
+            existing_sync_metadata.pop("next_page_token", None)
+            existing_sync_metadata.pop("sync_cursor", None)
+            existing_sync_metadata.pop("sync_since", None)
+        resolved_since = self._resolve_sync_since(
+            requested_since=since,
+            account_last_synced_at=account.last_synced_at,
+            sync_metadata=existing_sync_metadata,
+            page_token=page_token,
+            sync_token=sync_token,
         )
 
         result = EmailSyncResult(
@@ -215,18 +232,36 @@ class EmailSyncService:
         while result.page_count < resolved_max_pages:
             self._raise_if_cancelled(cancellation_check)
 
-            fetch_result = self._fetch_page_with_retry(
-                provider_client=provider_client,
-                request=EmailProviderFetchRequest(
-                    account=account,
-                    since=resolved_since,
-                    page_token=page_token,
-                    sync_token=sync_token,
-                    limit=resolved_page_size,
-                ),
-                max_retries=resolved_max_retries,
-                result=result,
-            )
+            try:
+                fetch_result = self._fetch_page_with_retry(
+                    provider_client=provider_client,
+                    request=EmailProviderFetchRequest(
+                        account=account,
+                        since=resolved_since,
+                        page_token=page_token,
+                        sync_token=sync_token,
+                        limit=resolved_page_size,
+                    ),
+                    max_retries=resolved_max_retries,
+                    result=result,
+                )
+            except EmailIncrementalSyncCursorExpiredError:
+                if result.page_count or not sync_token:
+                    raise
+
+                logger.warning(
+                    "Email incremental cursor expired; starting full sync",
+                    extra={"email_account_id": account.id},
+                )
+                page_token = None
+                sync_token = None
+                resolved_since = since
+                result.next_page_token = None
+                result.sync_token = None
+                result.sync_metadata.pop("next_page_token", None)
+                result.sync_metadata.pop("sync_cursor", None)
+                result.sync_metadata.pop("sync_since", None)
+                continue
 
             result.page_count += 1
             self._merge_provider_state(
@@ -240,7 +275,16 @@ class EmailSyncService:
                 result=result,
             )
 
-            result.deleted_count += len(fetch_result.deleted_external_message_ids)
+            if fetch_result.deleted_external_message_ids:
+                result.deleted_count += (
+                    self.email_service.archive_messages_by_external_ids(
+                        email_account_id=account.id,
+                        external_message_ids=(
+                            fetch_result.deleted_external_message_ids
+                        ),
+                        user_id=account.user_id,
+                    )
+                )
 
             page_token = fetch_result.next_page_token
             sync_token = fetch_result.sync_token or sync_token
@@ -252,11 +296,16 @@ class EmailSyncService:
 
         if result.next_page_token:
             result.sync_metadata["next_page_token"] = result.next_page_token
+            if resolved_since is not None and not result.sync_token:
+                result.sync_metadata["sync_since"] = resolved_since.isoformat()
         else:
             result.sync_metadata.pop("next_page_token", None)
+            result.sync_metadata.pop("sync_since", None)
 
         if result.sync_token:
             result.sync_metadata["sync_cursor"] = result.sync_token
+        else:
+            result.sync_metadata.pop("sync_cursor", None)
 
         result.finished_at = datetime.now(UTC)
 
@@ -285,6 +334,30 @@ class EmailSyncService:
         )
 
         return result
+
+    def _resolve_sync_since(
+        self,
+        *,
+        requested_since: datetime | None,
+        account_last_synced_at: datetime | None,
+        sync_metadata: dict[str, Any],
+        page_token: str | None,
+        sync_token: str | None,
+    ) -> datetime | None:
+        if sync_token:
+            return None
+
+        if page_token:
+            stored_since = self._optional_string(sync_metadata.get("sync_since"))
+            if stored_since:
+                try:
+                    parsed = datetime.fromisoformat(stored_since)
+                except ValueError:
+                    logger.warning("Ignoring invalid stored email sync date")
+                else:
+                    return self._as_aware_utc(parsed)
+
+        return requested_since or self._as_aware_utc(account_last_synced_at)
 
     def _fetch_page_with_retry(
         self,

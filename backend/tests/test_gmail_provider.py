@@ -241,6 +241,32 @@ class FakeGmailAPIClient:
 
         return gmail_message(message_id=message_id)
 
+    def get_profile(self, *, account):
+        return {"historyId": "history-2"}
+
+    def list_history(
+        self,
+        *,
+        account,
+        start_history_id,
+        page_token,
+        max_results,
+    ):
+        raise AssertionError("Incremental history was not expected")
+
+    def get_profile(self, *, account):
+        return {"historyId": "history-2"}
+
+    def list_history(
+        self,
+        *,
+        account,
+        start_history_id,
+        page_token,
+        max_results,
+    ):
+        raise AssertionError("Incremental history was not expected")
+
 
 def test_gmail_provider_fetches_and_maps_messages() -> None:
     api_client = FakeGmailAPIClient()
@@ -259,15 +285,44 @@ def test_gmail_provider_fetches_and_maps_messages() -> None:
     assert result.messages[0].external_message_id == "msg-1"
     assert result.messages[1].external_message_id == "msg-2"
     assert result.next_page_token == "page-2"
-    assert result.sync_token == "history-2"
+    assert result.sync_token is None
     assert result.sync_metadata == {
+        "gmail_sync_mode": "full",
         "gmail_result_size_estimate": 2,
         "gmail_mapping_failures": [],
     }
     assert result.provider_metadata == {"provider": "gmail"}
     assert api_client.list_requests[0]["page_token"] == "page-1"
     assert api_client.list_requests[0]["max_results"] == 25
-    assert api_client.list_requests[0]["query"] == "after:2026/06/27"
+    assert api_client.list_requests[0]["query"] == (
+        'after:2026/06/27 {job internship hiring career careers recruiter '
+        'interview application assessment "job offer" "offer letter" '
+        'placement hackathon scholarship discount coupon cashback '
+        '"special offer" "limited time offer"}'
+    )
+
+
+def test_gmail_provider_sets_profile_cursor_after_final_full_page() -> None:
+    class FinalPageAPIClient(FakeGmailAPIClient):
+        def list_messages(self, **kwargs):
+            return {
+                "messages": [{"id": "msg-1"}],
+                "resultSizeEstimate": 1,
+            }
+
+    provider = GmailProviderClient(api_client=FinalPageAPIClient())
+
+    class Request:
+        account = FakeEmailAccount()
+        since = None
+        page_token = "page-final"
+        sync_token = None
+        limit = 25
+
+    result = provider.fetch_messages(Request())
+
+    assert result.next_page_token is None
+    assert result.sync_token == "history-2"
 
 
 def test_gmail_provider_skips_unmappable_message() -> None:
@@ -300,3 +355,226 @@ def test_gmail_provider_skips_unmappable_message() -> None:
     assert len(result.messages) == 1
     assert result.messages[0].external_message_id == "msg-1"
     assert result.sync_metadata["gmail_mapping_failures"] == ["msg-2"]
+
+
+def test_gmail_provider_filters_unrelated_recent_mail() -> None:
+    class MixedInboxAPIClient(FakeGmailAPIClient):
+        def get_message(self, *, account, message_id):
+            return gmail_message(
+                message_id=message_id,
+                subject="Your monthly account statement",
+                snippet="Your latest statement is ready to view.",
+                labels=["INBOX", "UNREAD"],
+            )
+
+    api_client = MixedInboxAPIClient()
+    provider = GmailProviderClient(api_client=api_client)
+
+    class Request:
+        account = FakeEmailAccount()
+        since = None
+        page_token = None
+        sync_token = None
+        limit = 25
+
+    result = provider.fetch_messages(Request())
+
+    assert result.messages == []
+    assert api_client.list_requests[0]["query"].startswith("newer_than:30d ")
+
+
+def test_gmail_provider_keeps_relevant_promotional_offer() -> None:
+    class OfferAPIClient(FakeGmailAPIClient):
+        def get_message(self, *, account, message_id):
+            return gmail_message(
+                message_id=message_id,
+                subject="Member discount offer",
+                snippet="Use this coupon before the sale ends.",
+                labels=["INBOX", "UNREAD", "CATEGORY_PROMOTIONS"],
+            )
+
+    provider = GmailProviderClient(api_client=OfferAPIClient())
+
+    class Request:
+        account = FakeEmailAccount()
+        since = None
+        page_token = None
+        sync_token = None
+        limit = 25
+
+    result = provider.fetch_messages(Request())
+
+    assert len(result.messages) == 2
+    assert all(message.category == "promotion" for message in result.messages)
+
+
+def test_gmail_provider_uses_history_for_incremental_sync() -> None:
+    class IncrementalAPIClient(FakeGmailAPIClient):
+        def __init__(self) -> None:
+            super().__init__()
+            self.history_requests = []
+
+        def list_messages(self, **kwargs):
+            raise AssertionError("Full listing was not expected")
+
+        def list_history(
+            self,
+            *,
+            account,
+            start_history_id,
+            page_token,
+            max_results,
+        ):
+            self.history_requests.append(
+                {
+                    "start_history_id": start_history_id,
+                    "page_token": page_token,
+                    "max_results": max_results,
+                }
+            )
+            return {
+                "history": [
+                    {
+                        "messagesAdded": [{"message": {"id": "msg-3"}}],
+                        "labelsAdded": [{"message": {"id": "msg-3"}}],
+                        "messagesDeleted": [{"message": {"id": "msg-2"}}],
+                    }
+                ],
+                "historyId": "history-3",
+            }
+
+    api_client = IncrementalAPIClient()
+    provider = GmailProviderClient(api_client=api_client)
+
+    class Request:
+        account = FakeEmailAccount()
+        since = None
+        page_token = None
+        sync_token = "history-2"
+        limit = 100
+
+    result = provider.fetch_messages(Request())
+
+    assert [message.external_message_id for message in result.messages] == [
+        "msg-3"
+    ]
+    assert result.deleted_external_message_ids == ["msg-2"]
+    assert result.sync_token == "history-3"
+    assert result.sync_metadata["gmail_sync_mode"] == "incremental"
+    assert api_client.history_requests == [
+        {
+            "start_history_id": "history-2",
+            "page_token": None,
+            "max_results": 100,
+        }
+    ]
+
+
+def test_incremental_sync_does_not_advance_cursor_before_last_page() -> None:
+    class IncrementalAPIClient(FakeGmailAPIClient):
+        def list_history(self, **kwargs):
+            return {
+                "history": [],
+                "historyId": "history-new",
+                "nextPageToken": "history-page-2",
+            }
+
+    provider = GmailProviderClient(api_client=IncrementalAPIClient())
+
+    class Request:
+        account = FakeEmailAccount()
+        since = None
+        page_token = None
+        sync_token = "history-old"
+        limit = 100
+
+    result = provider.fetch_messages(Request())
+
+    assert result.next_page_token == "history-page-2"
+    assert result.sync_token == "history-old"
+
+
+def test_gmail_provider_uses_history_for_incremental_sync() -> None:
+    class IncrementalAPIClient(FakeGmailAPIClient):
+        def __init__(self) -> None:
+            super().__init__()
+            self.history_requests = []
+
+        def list_messages(self, **kwargs):
+            raise AssertionError("Full listing was not expected")
+
+        def list_history(
+            self,
+            *,
+            account,
+            start_history_id,
+            page_token,
+            max_results,
+        ):
+            self.history_requests.append(
+                {
+                    "start_history_id": start_history_id,
+                    "page_token": page_token,
+                    "max_results": max_results,
+                }
+            )
+            return {
+                "history": [
+                    {
+                        "messagesAdded": [{"message": {"id": "msg-3"}}],
+                        "labelsAdded": [{"message": {"id": "msg-3"}}],
+                        "messagesDeleted": [{"message": {"id": "msg-2"}}],
+                    }
+                ],
+                "historyId": "history-3",
+            }
+
+    api_client = IncrementalAPIClient()
+    provider = GmailProviderClient(api_client=api_client)
+
+    class Request:
+        account = FakeEmailAccount()
+        since = None
+        page_token = None
+        sync_token = "history-2"
+        limit = 100
+
+    result = provider.fetch_messages(Request())
+
+    assert [message.external_message_id for message in result.messages] == [
+        "msg-3"
+    ]
+    assert result.deleted_external_message_ids == ["msg-2"]
+    assert result.sync_token == "history-3"
+    assert result.sync_metadata["gmail_sync_mode"] == "incremental"
+    assert api_client.history_requests == [
+        {
+            "start_history_id": "history-2",
+            "page_token": None,
+            "max_results": 100,
+        }
+    ]
+
+
+def test_incremental_sync_does_not_advance_cursor_before_last_page() -> None:
+    class IncrementalAPIClient(FakeGmailAPIClient):
+        def list_history(self, **kwargs):
+            return {
+                "history": [],
+                "historyId": "history-new",
+                "nextPageToken": "history-page-2",
+            }
+
+    provider = GmailProviderClient(api_client=IncrementalAPIClient())
+
+    class Request:
+        account = FakeEmailAccount()
+        since = None
+        page_token = None
+        sync_token = "history-old"
+        limit = 100
+
+    result = provider.fetch_messages(Request())
+
+    assert result.next_page_token == "history-page-2"
+    assert result.sync_token == "history-old"

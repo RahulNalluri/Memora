@@ -899,6 +899,8 @@ class EmailService:
         message.category = request.category
         message.category_confidence = request.category_confidence
         message.status = request.status
+        if request.status != "archived":
+            message.archived_at = None
         message.importance_score = request.importance_score
         message.importance_reason = request.importance_reason
         message.is_action_required = request.is_action_required
@@ -910,6 +912,61 @@ class EmailService:
         message.attachment_count = request.attachment_count
         message.provider_labels = list(request.provider_labels or [])
         message.email_metadata = dict(request.email_metadata or {})
+
+    def archive_messages_by_external_ids(
+        self,
+        *,
+        email_account_id: int,
+        external_message_ids: list[str],
+        user_id: int | None = None,
+    ) -> int:
+        resolved_user_id = user_id or self.settings.default_user_id
+        self._ensure_account_exists(
+            email_account_id=email_account_id,
+            user_id=resolved_user_id,
+        )
+        normalized_ids = list(
+            dict.fromkeys(
+                value.strip()
+                for value in external_message_ids
+                if isinstance(value, str) and value.strip()
+            )
+        )
+
+        if not normalized_ids:
+            return 0
+
+        try:
+            archived_count = (
+                self.db.query(EmailMessage)
+                .filter(
+                    EmailMessage.user_id == resolved_user_id,
+                    EmailMessage.email_account_id == email_account_id,
+                    EmailMessage.external_message_id.in_(normalized_ids),
+                    EmailMessage.status != "archived",
+                )
+                .update(
+                    {
+                        EmailMessage.status: "archived",
+                        EmailMessage.archived_at: self._utc_now(),
+                    },
+                    synchronize_session=False,
+                )
+            )
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
+
+        logger.info(
+            "Provider-deleted email messages archived",
+            extra={
+                "email_account_id": email_account_id,
+                "user_id": resolved_user_id,
+                "archived_count": archived_count,
+            },
+        )
+        return int(archived_count)
 
     def list_messages(
         self,

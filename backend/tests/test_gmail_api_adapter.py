@@ -59,6 +59,38 @@ class FakeGmailTransport:
         )
         return {"id": message_id}
 
+    def list_user_history(
+        self,
+        *,
+        gmail_user_id,
+        start_history_id,
+        page_token,
+        max_results,
+    ):
+        return {
+            "history": [],
+            "historyId": start_history_id,
+        }
+
+    def get_user_profile(self, *, gmail_user_id):
+        return {"historyId": "history-current"}
+
+    def list_user_history(
+        self,
+        *,
+        gmail_user_id,
+        start_history_id,
+        page_token,
+        max_results,
+    ):
+        return {
+            "history": [],
+            "historyId": start_history_id,
+        }
+
+    def get_user_profile(self, *, gmail_user_id):
+        return {"historyId": "history-current"}
+
 
 def test_adapter_requires_transport() -> None:
     adapter = GmailAPIAdapter()
@@ -251,4 +283,70 @@ def test_adapter_maps_non_retryable_transport_errors() -> None:
         adapter.get_message(
             account=FakeEmailAccount(),
             message_id="msg-1",
+        )
+
+
+def test_adapter_lists_incremental_history() -> None:
+    adapter = GmailAPIAdapter(transport=FakeGmailTransport())
+
+    response = adapter.list_history(
+        account=FakeEmailAccount(),
+        start_history_id="history-1",
+        page_token="page-2",
+        max_results=50,
+    )
+
+    assert response["historyId"] == "history-1"
+
+
+def test_adapter_maps_expired_history_cursor() -> None:
+    class ExpiredHistoryTransport(FakeGmailTransport):
+        def list_user_history(self, **kwargs):
+            raise GmailTransportError("historyId too old", status_code=404)
+
+    from backend.app.services.email_sync import (
+        EmailIncrementalSyncCursorExpiredError,
+    )
+
+    adapter = GmailAPIAdapter(transport=ExpiredHistoryTransport())
+
+    with pytest.raises(EmailIncrementalSyncCursorExpiredError):
+        adapter.list_history(
+            account=FakeEmailAccount(),
+            start_history_id="old-history",
+            page_token=None,
+            max_results=50,
+        )
+
+
+def test_adapter_lists_incremental_history() -> None:
+    adapter = GmailAPIAdapter(transport=FakeGmailTransport())
+
+    response = adapter.list_history(
+        account=FakeEmailAccount(),
+        start_history_id="history-1",
+        page_token="page-2",
+        max_results=50,
+    )
+
+    assert response["historyId"] == "history-1"
+
+
+def test_adapter_maps_expired_history_cursor() -> None:
+    class ExpiredHistoryTransport(FakeGmailTransport):
+        def list_user_history(self, **kwargs):
+            raise GmailTransportError("historyId too old", status_code=404)
+
+    from backend.app.services.email_sync import (
+        EmailIncrementalSyncCursorExpiredError,
+    )
+
+    adapter = GmailAPIAdapter(transport=ExpiredHistoryTransport())
+
+    with pytest.raises(EmailIncrementalSyncCursorExpiredError):
+        adapter.list_history(
+            account=FakeEmailAccount(),
+            start_history_id="old-history",
+            page_token=None,
+            max_results=50,
         )

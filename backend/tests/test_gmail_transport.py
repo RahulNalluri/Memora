@@ -156,6 +156,55 @@ def test_transport_refreshes_token_after_unauthorized_response() -> None:
     )
 
 
+def test_transport_lists_history_with_cursor_and_page_token() -> None:
+    client = FakeHTTPClient(
+        [httpx.Response(200, json={"history": [], "historyId": "200"})]
+    )
+    transport = GmailHTTPTransport(
+        settings=make_settings(),
+        token_vault=FakeTokenVault(token_bundle()),
+        oauth_client=FakeOAuthClient(),
+        client=client,
+    )
+
+    response = transport.list_account_history(
+        account=FakeEmailAccount(),
+        gmail_user_id="me",
+        start_history_id="100",
+        page_token="page-2",
+        max_results=100,
+    )
+
+    assert response["historyId"] == "200"
+    request = client.requests[0]
+    assert request["url"].endswith("/users/me/history")
+    assert request["params"] == {
+        "startHistoryId": "100",
+        "maxResults": 100,
+        "pageToken": "page-2",
+    }
+
+
+def test_transport_gets_profile_for_initial_history_cursor() -> None:
+    client = FakeHTTPClient(
+        [httpx.Response(200, json={"historyId": "300"})]
+    )
+    transport = GmailHTTPTransport(
+        settings=make_settings(),
+        token_vault=FakeTokenVault(token_bundle()),
+        oauth_client=FakeOAuthClient(),
+        client=client,
+    )
+
+    response = transport.get_account_profile(
+        account=FakeEmailAccount(),
+        gmail_user_id="me",
+    )
+
+    assert response == {"historyId": "300"}
+    assert client.requests[0]["url"].endswith("/users/me/profile")
+
+
 def test_transport_raises_gmail_transport_error_for_provider_failure() -> None:
     client = FakeHTTPClient(
         [

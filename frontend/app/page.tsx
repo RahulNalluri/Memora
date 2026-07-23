@@ -1101,8 +1101,8 @@ function EmailWorkspace() {
 
     try {
       await apiPost(`/emails/accounts/${primaryAccount.id}/sync`, {
-        page_size: 20,
-        max_pages: 1,
+        page_size: 25,
+        max_pages: 2,
         max_retries: 2
       });
       await loadEmailPanel(primaryAccount.id);
