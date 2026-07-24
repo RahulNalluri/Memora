@@ -284,6 +284,10 @@ def test_gmail_provider_fetches_and_maps_messages() -> None:
     assert len(result.messages) == 2
     assert result.messages[0].external_message_id == "msg-1"
     assert result.messages[1].external_message_id == "msg-2"
+    assert result.messages[0].email_url == (
+        "https://mail.google.com/mail/u/?authuser=rahul%40example.com"
+        "#inbox/msg-1"
+    )
     assert result.next_page_token == "page-2"
     assert result.sync_token is None
     assert result.sync_metadata == {
@@ -299,7 +303,8 @@ def test_gmail_provider_fetches_and_maps_messages() -> None:
         'interview application assessment "job offer" "offer letter" '
         'placement hackathon scholarship stipend fellowship apprenticeship '
         'trainee graduate competition "coding challenge" "hiring challenge" '
-        '"campus recruitment" discount coupon cashback '
+        '"campus recruitment" startup founder entrepreneurship '
+        '"funding opportunity" "business opportunity" discount coupon cashback '
         '"special offer" "limited time offer"}'
     )
 

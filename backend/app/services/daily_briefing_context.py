@@ -20,6 +20,12 @@ from backend.app.services.email import (
     daily_briefing_email_kind,
 )
 from backend.app.services.habit_dashboard import HabitDashboardService
+from backend.app.services.opportunity_preference import (
+    OpportunityPreferenceService,
+)
+from backend.app.services.opportunity_preference import (
+    OpportunityPreferenceService,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +45,12 @@ class DailyBriefingContextService:
         self.settings = get_settings()
         self.birthday_service = birthday_service or BirthdayService(db=db)
         self.email_service = email_service or EmailService(db=db)
+        self.opportunity_preference_service = OpportunityPreferenceService(
+            db=db
+        )
+        self.opportunity_preference_service = OpportunityPreferenceService(
+            db=db
+        )
         self.habit_dashboard_service = (
             habit_dashboard_service or HabitDashboardService(db=db)
         )
@@ -179,6 +191,16 @@ class DailyBriefingContextService:
             limit=MAX_ITEMS_PER_SECTION,
             user_id=user_id,
         )
+        opportunity_preference = (
+            self.opportunity_preference_service.get_preference(
+                user_id=user_id
+            )
+        )
+        opportunity_preference = (
+            self.opportunity_preference_service.get_preference(
+                user_id=user_id
+            )
+        )
 
         items = [
             DailyBriefingSourceItem(
@@ -207,6 +229,30 @@ class DailyBriefingContextService:
                     "status": email.status,
                     "importance_score": email.importance_score,
                     "importance_reason": email.importance_reason,
+                    "selection_reason": (
+                        self.opportunity_preference_service.selection_reason(
+                            email,
+                            opportunity_preference,
+                        )
+                    ),
+                    "matched_interests": (
+                        self.opportunity_preference_service.matching_interests(
+                            email,
+                            opportunity_preference,
+                        )
+                    ),
+                    "selection_reason": (
+                        self.opportunity_preference_service.selection_reason(
+                            email,
+                            opportunity_preference,
+                        )
+                    ),
+                    "matched_interests": (
+                        self.opportunity_preference_service.matching_interests(
+                            email,
+                            opportunity_preference,
+                        )
+                    ),
                     "is_action_required": email.is_action_required,
                     "has_attachments": email.has_attachments,
                     "attachment_count": email.attachment_count,

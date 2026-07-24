@@ -18,6 +18,9 @@ from backend.app.services.birthday import BirthdayService
 from backend.app.services.daily_briefing_context import (
     DailyBriefingContextService,
 )
+from backend.app.services.opportunity_preference import (
+    OpportunityPreferenceService,
+)
 
 
 class FakeHabitDashboardItem:
@@ -191,6 +194,10 @@ def test_context_includes_important_emails(
     db_session.add_all([important_email, spam_email])
     db_session.commit()
     db_session.refresh(important_email)
+    OpportunityPreferenceService(db_session).upsert_preference(
+        interests=["internships"],
+        user_id=1,
+    )
 
     service = DailyBriefingContextService(
         db=db_session,
@@ -231,6 +238,12 @@ def test_context_includes_important_emails(
     assert email_section.items[0].metadata["briefing_kind"] == (
         "opportunity"
     )
+    assert email_section.items[0].metadata["selection_reason"] == (
+        "Matches your internships preference."
+    )
+    assert email_section.items[0].metadata["matched_interests"] == [
+        "internships"
+    ]
 
 
 def test_context_uses_only_selected_email_accounts(

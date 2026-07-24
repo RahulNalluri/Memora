@@ -58,6 +58,7 @@ DAILY_BRIEFING_OFFER_TERMS = (
     "save up to",
     "free trial",
 )
+DAILY_BRIEFING_CANDIDATE_LIMIT = 200
 
 
 def daily_briefing_email_kind(message: EmailMessage) -> str:
@@ -1315,14 +1316,16 @@ class EmailService:
                 EmailMessage.received_at.desc(),
                 EmailMessage.id.desc(),
             )
-            .limit(min(normalized_limit * 4, 200))
+            .limit(DAILY_BRIEFING_CANDIDATE_LIMIT)
             .all()
         )
         from backend.app.services.opportunity_preference import (
             OpportunityPreferenceService,
         )
 
-        ranked = OpportunityPreferenceService(db=self.db).rank_messages(
+        ranked = OpportunityPreferenceService(
+            db=self.db
+        ).select_daily_briefing_messages(
             candidates,
             user_id=resolved_user_id,
         )

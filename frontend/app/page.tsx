@@ -2439,6 +2439,11 @@ function DailyBriefingItemRow({
     typeof item.metadata?.received_at === "string"
       ? item.metadata.received_at
       : null;
+  const emailSelectionReason =
+    item.source_type === "emails" &&
+    typeof item.metadata?.selection_reason === "string"
+      ? item.metadata.selection_reason
+      : null;
 
   return (
     <div className="py-3 first:pt-1 last:pb-0">
@@ -2455,6 +2460,11 @@ function DailyBriefingItemRow({
           {item.summary ? (
             <p className="mt-1 line-clamp-2 text-sm leading-6 text-[var(--text-secondary)]">
               {item.summary}
+            </p>
+          ) : null}
+          {emailSelectionReason && emailSelectionReason !== item.summary ? (
+            <p className="mt-1 text-xs font-medium text-[var(--accent)]">
+              {emailSelectionReason}
             </p>
           ) : null}
           {emailSender ? (

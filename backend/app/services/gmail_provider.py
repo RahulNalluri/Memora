@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime, parseaddr
 from typing import Any, Protocol
+from urllib.parse import quote
 
 from backend.app.db.models import EmailAccount
 from backend.app.services.email_intelligence import (
@@ -22,12 +23,17 @@ from backend.app.services.email_sync import (
 logger = logging.getLogger(__name__)
 
 GMAIL_WEB_URL_TEMPLATE = "https://mail.google.com/mail/u/0/#inbox/{message_id}"
+GMAIL_ACCOUNT_WEB_URL_TEMPLATE = (
+    "https://mail.google.com/mail/u/?authuser={email_address}#inbox/{message_id}"
+)
 SKIPPED_GMAIL_LABELS = {"DRAFT", "TRASH"}
 GMAIL_CAREER_QUERY = (
     '{job internship hiring career careers recruiter interview application '
     'assessment "job offer" "offer letter" placement hackathon scholarship '
     'stipend fellowship apprenticeship trainee graduate competition '
     '"coding challenge" "hiring challenge" "campus recruitment" '
+    'startup founder entrepreneurship "funding opportunity" '
+    '"business opportunity" '
     'discount coupon cashback "special offer" "limited time offer"}'
 )
 CAREER_SYNC_TERMS = OPPORTUNITY_TERMS + ("interview", "recruiting")
@@ -94,6 +100,8 @@ class GmailMessageMapper:
     def to_sync_payload(
         self,
         raw_message: dict[str, Any],
+        *,
+        account_email_address: str | None = None,
     ) -> EmailSyncMessagePayload:
         message_id = self._required_text(
             raw_message.get("id"),
@@ -143,7 +151,14 @@ class GmailMessageMapper:
             action_due_at=None,
             summary=intelligence.summary,
             snippet=intelligence.snippet,
-            email_url=GMAIL_WEB_URL_TEMPLATE.format(message_id=message_id),
+            email_url=(
+                GMAIL_ACCOUNT_WEB_URL_TEMPLATE.format(
+                    email_address=quote(account_email_address, safe=""),
+                    message_id=message_id,
+                )
+                if account_email_address
+                else GMAIL_WEB_URL_TEMPLATE.format(message_id=message_id)
+            ),
             has_attachments=attachment_count > 0,
             attachment_count=attachment_count,
             provider_labels=label_ids,
@@ -478,7 +493,10 @@ class GmailProviderClient:
                     account=account,
                     message_id=message_id,
                 )
-                payload = self.mapper.to_sync_payload(raw_message)
+                payload = self.mapper.to_sync_payload(
+                    raw_message,
+                    account_email_address=account.email_address,
+                )
                 if self._is_career_message(payload):
                     messages.append(payload)
             except GmailMessageMappingError:

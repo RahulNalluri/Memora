@@ -64,6 +64,11 @@ MIN_AGE_PATTERN = re.compile(
     r"\b(?:above|over|minimum age)\s*(\d{1,2})\b",
     re.IGNORECASE,
 )
+SUBJECT_PREFIX_PATTERN = re.compile(
+    r"^(?:(?:re|fw|fwd)\s*:\s*)+",
+    re.IGNORECASE,
+)
+WHITESPACE_PATTERN = re.compile(r"\s+")
 
 
 class OpportunityPreferenceServiceError(Exception):
@@ -188,21 +193,80 @@ class OpportunityPreferenceService:
         )
         return [message for _, message in indexed_messages]
 
+    def select_daily_briefing_messages(
+        self,
+        messages: Sequence[EmailMessage],
+        *,
+        user_id: int | None = None,
+    ) -> list[EmailMessage]:
+        preference = self.get_preference(user_id=user_id)
+        candidates = list(messages)
+
+        if preference is not None and preference.enabled:
+            if preference.interests:
+                candidates = [
+                    message
+                    for message in candidates
+                    if self.matching_interests(message, preference)
+                ]
+
+            candidates = [
+                message
+                for message in candidates
+                if self._age_relevance_score(
+                    text=self._searchable_text(message),
+                    age_group=preference.age_group,
+                )
+                >= 0
+            ]
+
+        ranked = self._rank_with_preference(candidates, preference)
+        return self._deduplicate_messages(ranked)
+
+    def matching_interests(
+        self,
+        message: EmailMessage,
+        preference: OpportunityPreference | None,
+    ) -> list[str]:
+        if preference is None or not preference.enabled:
+            return []
+
+        searchable_text = self._searchable_text(message)
+        return [
+            interest
+            for interest in preference.interests or []
+            if any(
+                term in searchable_text
+                for term in INTEREST_TERMS.get(interest, ())
+            )
+        ]
+
+    def selection_reason(
+        self,
+        message: EmailMessage,
+        preference: OpportunityPreference | None,
+    ) -> str:
+        matched_interests = self.matching_interests(message, preference)
+        if matched_interests:
+            labels = [interest.replace("_", " ") for interest in matched_interests]
+            if len(labels) == 1:
+                return f"Matches your {labels[0]} preference."
+            return f"Matches your {', '.join(labels[:-1])} and {labels[-1]} preferences."
+
+        if message.importance_reason:
+            return message.importance_reason
+        if message.is_action_required:
+            return "This email asks you to take action."
+        if message.importance_score >= 7:
+            return "This email has a high importance score."
+        return "This email is relevant to your morning briefing."
+
     def relevance_score(
         self,
         message: EmailMessage,
         preference: OpportunityPreference,
     ) -> int:
-        searchable_text = " ".join(
-            value
-            for value in (
-                message.subject,
-                message.summary,
-                message.snippet,
-                message.importance_reason,
-            )
-            if value
-        ).casefold()
+        searchable_text = self._searchable_text(message)
         score = 0
 
         for interest in preference.interests or []:
@@ -237,6 +301,71 @@ class OpportunityPreferenceService:
             age_group=preference.age_group,
         )
         return score
+
+    def _rank_with_preference(
+        self,
+        messages: Sequence[EmailMessage],
+        preference: OpportunityPreference | None,
+    ) -> list[EmailMessage]:
+        if preference is None or not preference.enabled:
+            return list(messages)
+
+        indexed_messages = list(enumerate(messages))
+        indexed_messages.sort(
+            key=lambda item: (
+                -self.relevance_score(item[1], preference),
+                item[0],
+            )
+        )
+        return [message for _, message in indexed_messages]
+
+    def _deduplicate_messages(
+        self,
+        messages: Sequence[EmailMessage],
+    ) -> list[EmailMessage]:
+        selected: list[EmailMessage] = []
+        seen: set[tuple[str, ...]] = set()
+
+        for message in messages:
+            key = self._message_deduplication_key(message)
+            if key in seen:
+                continue
+            seen.add(key)
+            selected.append(message)
+
+        return selected
+
+    def _message_deduplication_key(
+        self,
+        message: EmailMessage,
+    ) -> tuple[str, ...]:
+        if message.thread_id:
+            return (
+                "thread",
+                str(message.email_account_id),
+                message.thread_id.strip().casefold(),
+            )
+
+        subject = SUBJECT_PREFIX_PATTERN.sub("", message.subject).casefold()
+        normalized_subject = WHITESPACE_PATTERN.sub(" ", subject).strip()
+        return (
+            "subject",
+            str(message.email_account_id),
+            message.sender_email.strip().casefold(),
+            normalized_subject,
+        )
+
+    def _searchable_text(self, message: EmailMessage) -> str:
+        return " ".join(
+            value
+            for value in (
+                message.subject,
+                message.summary,
+                message.snippet,
+                message.importance_reason,
+            )
+            if value
+        ).casefold()
 
     def to_read_model(
         self,

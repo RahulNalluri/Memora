@@ -72,11 +72,12 @@ def create_message(
     received_at: datetime | None = None,
     summary: str = "Reply is needed for internship confirmation.",
     snippet: str = "Please confirm your availability.",
+    thread_id: str | None = None,
 ):
     return service.create_message(
         email_account_id=email_account_id,
         external_message_id=external_message_id,
-        thread_id="thread-1",
+        thread_id=thread_id or f"thread-{external_message_id}",
         subject=subject,
         sender_name="Careers Team",
         sender_email="careers@example.com",
@@ -588,6 +589,7 @@ def test_thread_helpers(db_session: Session) -> None:
         service,
         email_account_id=account.id,
         external_message_id="thread-1-a",
+        thread_id="thread-1",
         subject="Thread first",
         received_at=aware_datetime(day=26, hour=9),
     )
@@ -595,6 +597,7 @@ def test_thread_helpers(db_session: Session) -> None:
         service,
         email_account_id=account.id,
         external_message_id="thread-1-b",
+        thread_id="thread-1",
         subject="Thread second",
         received_at=aware_datetime(day=27, hour=9),
     )

@@ -54,6 +54,20 @@ def test_intelligence_recognizes_stipend_and_hiring_competition() -> None:
     assert competition_result.briefing_kind == "opportunity"
 
 
+def test_intelligence_recognizes_startup_business_opportunity() -> None:
+    result = EmailIntelligenceService().analyze(
+        subject="Founder program for early-stage startups",
+        snippet="Apply for this funding opportunity.",
+        label_category="newsletter",
+        label_importance_score=3,
+        gmail_marked_important=False,
+    )
+
+    assert result.category == "work"
+    assert result.importance_score == 7
+    assert result.briefing_kind == "opportunity"
+
+
 def test_intelligence_marks_explicit_action_request_as_important() -> None:
     result = EmailIntelligenceService().analyze(
         subject="Interview availability",

@@ -33,6 +33,11 @@ OPPORTUNITY_TERMS = (
     "placement",
     "campus placement",
     "campus recruitment",
+    "startup",
+    "founder program",
+    "entrepreneurship",
+    "funding opportunity",
+    "business opportunity",
 )
 ACTION_TERMS = (
     "action required",
