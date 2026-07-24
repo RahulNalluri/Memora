@@ -7,6 +7,7 @@ from backend.app.db.models.memory import (
     MemoryKeyword,
 )
 from backend.app.db.models.notification import Notification
+from backend.app.db.models.opportunity_preference import OpportunityPreference
 from backend.app.db.models.reminder import Reminder
 from backend.app.db.models.task import Task
 from backend.app.db.models.user import User
@@ -28,6 +29,7 @@ __all__ = [
     "MemoryKeyword",
     "Message",
     "Notification",
+    "OpportunityPreference",
     "Reminder",
     "Task",
     "User",

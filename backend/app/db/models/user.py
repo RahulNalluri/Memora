@@ -50,6 +50,12 @@ class User(Base):
         cascade="all, delete-orphan",
         uselist=False,
     )
+    opportunity_preference = relationship(
+        "OpportunityPreference",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        uselist=False,
+    )
 
     conversations = relationship("Conversation", back_populates="user")
     messages = relationship("Message", back_populates="user")

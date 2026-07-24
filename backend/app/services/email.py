@@ -1304,7 +1304,8 @@ class EmailService:
                 EmailMessage.received_at <= self._to_utc_naive(received_before)
             )
 
-        return (
+        normalized_limit = self._normalize_limit(limit, maximum=50)
+        candidates = (
             query.order_by(
                 EmailMessage.is_action_required.desc(),
                 opportunity_match.desc(),
@@ -1314,9 +1315,18 @@ class EmailService:
                 EmailMessage.received_at.desc(),
                 EmailMessage.id.desc(),
             )
-            .limit(self._normalize_limit(limit, maximum=50))
+            .limit(min(normalized_limit * 4, 200))
             .all()
         )
+        from backend.app.services.opportunity_preference import (
+            OpportunityPreferenceService,
+        )
+
+        ranked = OpportunityPreferenceService(db=self.db).rank_messages(
+            candidates,
+            user_id=resolved_user_id,
+        )
+        return ranked[:normalized_limit]
 
     def count_unread(
         self,

@@ -49,7 +49,6 @@ type ModuleLabel =
   | "Memories"
   | "Daily Briefing"
   | "Habits"
-  | "Emails"
   | "Documents"
   | "Tasks"
   | "Reminders"
@@ -169,6 +168,39 @@ type DailyBriefingPreference = {
   created_at: string;
   updated_at: string;
 };
+
+type OpportunityPreference = {
+  id: number;
+  user_id: number;
+  age_group?: string | null;
+  career_stage: string;
+  interests: string[];
+  preferred_locations: string[];
+  work_mode: string;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+const OPPORTUNITY_INTERESTS = [
+  ["jobs", "Jobs"],
+  ["internships", "Internships"],
+  ["business", "Business & startups"],
+  ["offers", "Offers & deals"],
+  ["hackathons", "Hackathons"],
+  ["scholarships", "Scholarships"],
+  ["fellowships", "Fellowships"],
+  ["competitions", "Competitions"]
+] as const;
+
+const OPPORTUNITY_AGE_GROUPS = [
+  ["under_18", "Under 18"],
+  ["18_20", "18-20"],
+  ["21_24", "21-24"],
+  ["25_34", "25-34"],
+  ["35_44", "35-44"],
+  ["45_plus", "45+"]
+] as const;
 
 type NotificationRead = {
   id: number;
@@ -404,7 +436,6 @@ const modules: Array<{ label: ModuleLabel; icon: IconType }> = [
   { label: "Memories", icon: Search },
   { label: "Daily Briefing", icon: CalendarClock },
   { label: "Habits", icon: Flame },
-  { label: "Emails", icon: Inbox },
   { label: "Documents", icon: FileText },
   { label: "Tasks", icon: Target },
   { label: "Reminders", icon: Clock3 },
@@ -514,9 +545,7 @@ export default function Home() {
 
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 pb-4 pt-5 sm:px-6 lg:px-8">
             <div className="mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col">
-              {activeModule === "Emails" ? (
-                <EmailWorkspace />
-              ) : activeModule === "Daily Briefing" ? (
+              {activeModule === "Daily Briefing" ? (
                 <DailyBriefingWorkspace setActiveModule={setActiveModule} />
               ) : activeModule === "Habits" ? (
                 <HabitWorkspace />
@@ -1356,6 +1385,222 @@ function EmailWorkspace() {
   );
 }
 
+function OpportunityPreferencePanel({ onSaved }: { onSaved: () => void }) {
+  const [ageGroup, setAgeGroup] = useState("");
+  const [careerStage, setCareerStage] = useState("any");
+  const [interests, setInterests] = useState<string[]>([]);
+  const [workMode, setWorkMode] = useState("any");
+  const [locations, setLocations] = useState("");
+  const [enabled, setEnabled] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadPreference() {
+      try {
+        const preference = await apiGet<OpportunityPreference>(
+          "/opportunity-preferences"
+        );
+        if (!active) return;
+        setAgeGroup(preference.age_group ?? "");
+        setCareerStage(preference.career_stage);
+        setInterests(preference.interests);
+        setWorkMode(preference.work_mode);
+        setLocations(preference.preferred_locations.join(", "));
+        setEnabled(preference.enabled);
+      } catch (caughtError) {
+        const nextError = errorMessage(caughtError);
+        if (active && !nextError.toLowerCase().includes("not found")) {
+          setError(nextError);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    void loadPreference();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  function toggleInterest(interest: string) {
+    setInterests((current) =>
+      current.includes(interest)
+        ? current.filter((item) => item !== interest)
+        : [...current, interest]
+    );
+  }
+
+  async function savePreference(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+    setMessage(null);
+
+    try {
+      await apiPut<OpportunityPreference>("/opportunity-preferences", {
+        age_group: ageGroup || null,
+        career_stage: careerStage,
+        interests,
+        preferred_locations: locations
+          .split(",")
+          .map((location) => location.trim())
+          .filter(Boolean),
+        work_mode: workMode,
+        enabled
+      });
+      setMessage("Opportunity preferences saved.");
+      onSaved();
+    } catch (caughtError) {
+      setError(errorMessage(caughtError));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="mt-4 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-4 shadow-surface backdrop-blur-xl">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h2 className="text-lg font-semibold text-[var(--text-strong)]">
+            Opportunity preferences
+          </h2>
+          <p className="mt-1 text-sm text-[var(--text-muted)]">
+            Help Memora rank useful opportunities. Age is optional and only
+            used when an email states eligibility.
+          </p>
+        </div>
+        <label className="inline-flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={(event) => setEnabled(event.target.checked)}
+            className="h-4 w-4 accent-[var(--accent)]"
+          />
+          Use preferences
+        </label>
+      </div>
+
+      {loading ? (
+        <p className="mt-4 text-sm text-[var(--text-muted)]">
+          Loading preferences...
+        </p>
+      ) : (
+        <form className="mt-4" onSubmit={savePreference}>
+          <div className="grid gap-3 md:grid-cols-3">
+            <label className="text-sm font-medium text-[var(--text-primary)]">
+              Age group
+              <select
+                value={ageGroup}
+                onChange={(event) => setAgeGroup(event.target.value)}
+                className="mt-1 h-10 w-full rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] px-3 text-sm text-[var(--text-strong)]"
+              >
+                <option value="">Prefer not to use</option>
+                <option value="under_18">Under 18</option>
+                <option value="18_20">18-20</option>
+                <option value="21_24">21-24</option>
+                <option value="25_34">25-34</option>
+                <option value="35_44">35-44</option>
+                <option value="45_plus">45+</option>
+              </select>
+            </label>
+            <label className="text-sm font-medium text-[var(--text-primary)]">
+              Career stage
+              <select
+                value={careerStage}
+                onChange={(event) => setCareerStage(event.target.value)}
+                className="mt-1 h-10 w-full rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] px-3 text-sm text-[var(--text-strong)]"
+              >
+                <option value="any">Any</option>
+                <option value="student">Student</option>
+                <option value="recent_graduate">Recent graduate</option>
+                <option value="early_career">Early career</option>
+                <option value="experienced">Experienced</option>
+                <option value="career_switcher">Career switcher</option>
+              </select>
+            </label>
+            <label className="text-sm font-medium text-[var(--text-primary)]">
+              Work mode
+              <select
+                value={workMode}
+                onChange={(event) => setWorkMode(event.target.value)}
+                className="mt-1 h-10 w-full rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] px-3 text-sm text-[var(--text-strong)]"
+              >
+                <option value="any">Any</option>
+                <option value="remote">Remote</option>
+                <option value="hybrid">Hybrid</option>
+                <option value="onsite">On-site</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="mt-4">
+            <p className="text-sm font-medium text-[var(--text-primary)]">
+              Interested in
+            </p>
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
+              {OPPORTUNITY_INTERESTS.map(([value, label]) => (
+                <label
+                  key={value}
+                  className="inline-flex items-center gap-2 text-sm text-[var(--text-secondary)]"
+                >
+                  <input
+                    type="checkbox"
+                    checked={interests.includes(value)}
+                    onChange={() => toggleInterest(value)}
+                    className="h-4 w-4 accent-[var(--accent)]"
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <label className="mt-4 block text-sm font-medium text-[var(--text-primary)]">
+            Preferred locations
+            <input
+              value={locations}
+              onChange={(event) => setLocations(event.target.value)}
+              placeholder="Hyderabad, Bengaluru, Remote India"
+              className="mt-1 h-10 w-full rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] px-3 text-sm text-[var(--text-strong)] placeholder:text-[var(--text-muted)]"
+            />
+          </label>
+
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--send-bg)] px-3 text-sm font-medium text-[var(--send-text)] transition hover:opacity-90 disabled:opacity-60"
+            >
+              {saving ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Check className="h-4 w-4" />
+              )}
+              Save preferences
+            </button>
+            {message ? (
+              <span className="text-sm text-[var(--text-secondary)]">
+                {message}
+              </span>
+            ) : null}
+            {error ? (
+              <span className="text-sm text-[var(--text-primary)]">
+                {error}
+              </span>
+            ) : null}
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}
+
 function EmailMessageCard({ message }: { message: EmailMessage }) {
   const sender = message.sender_name || message.sender_email;
   const preview = message.summary || message.snippet || "No summary available.";
@@ -1663,6 +1908,10 @@ function DailyBriefingPreferencePanel() {
   const [accounts, setAccounts] = useState<EmailAccount[]>([]);
   const [preference, setPreference] =
     useState<DailyBriefingPreference | null>(null);
+  const [opportunityPreference, setOpportunityPreference] =
+    useState<OpportunityPreference | null>(null);
+  const [ageGroup, setAgeGroup] = useState("");
+  const [interests, setInterests] = useState<string[]>([]);
   const [deliveryTime, setDeliveryTime] = useState("07:00");
   const [scheduleType, setScheduleType] =
     useState<"daily" | "weekdays">("daily");
@@ -1699,6 +1948,20 @@ function DailyBriefingPreferencePanel() {
       setAccounts(activeAccounts);
 
       try {
+        const currentOpportunityPreference =
+          await apiGet<OpportunityPreference>("/opportunity-preferences");
+        setOpportunityPreference(currentOpportunityPreference);
+        setAgeGroup(currentOpportunityPreference.age_group ?? "");
+        setInterests(currentOpportunityPreference.interests);
+      } catch (caughtError) {
+        const message = errorMessage(caughtError, "email preferences");
+
+        if (!message.toLowerCase().includes("not found")) {
+          throw caughtError;
+        }
+      }
+
+      try {
         const currentPreference = await apiGet<DailyBriefingPreference>(
           "/daily-briefings/preferences"
         );
@@ -1732,11 +1995,31 @@ function DailyBriefingPreferencePanel() {
     );
   }
 
+  function toggleInterest(interest: string) {
+    setInterests((currentInterests) =>
+      currentInterests.includes(interest)
+        ? currentInterests.filter((item) => item !== interest)
+        : [...currentInterests, interest]
+    );
+  }
+
   async function savePreference(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSaving(true);
     setError(null);
     setSavedMessage(null);
+
+    if (!ageGroup) {
+      setError("Choose your age range before saving the morning briefing.");
+      setSaving(false);
+      return;
+    }
+
+    if (interests.length === 0) {
+      setError("Choose at least one type of email for your morning briefing.");
+      setSaving(false);
+      return;
+    }
 
     if (
       notificationChannel === "push" &&
@@ -1763,6 +2046,16 @@ function DailyBriefingPreferencePanel() {
     };
 
     try {
+      const nextOpportunityPreference =
+        await apiPut<OpportunityPreference>("/opportunity-preferences", {
+          age_group: ageGroup,
+          career_stage: opportunityPreference?.career_stage ?? "any",
+          interests,
+          preferred_locations:
+            opportunityPreference?.preferred_locations ?? [],
+          work_mode: opportunityPreference?.work_mode ?? "any",
+          enabled: true
+        });
       const nextPreference = preference
         ? await apiPatch<DailyBriefingPreference>(
             "/daily-briefings/preferences",
@@ -1772,8 +2065,9 @@ function DailyBriefingPreferencePanel() {
             "/daily-briefings/preferences",
             { ...payload, enabled: true }
           );
+      setOpportunityPreference(nextOpportunityPreference);
       applyPreference(nextPreference);
-      setSavedMessage("Briefing schedule saved.");
+      setSavedMessage("Morning briefing and email choices saved.");
     } catch (caughtError) {
       setError(errorMessage(caughtError, "daily briefing settings"));
     } finally {
@@ -1827,13 +2121,13 @@ function DailyBriefingPreferencePanel() {
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
-            Delivery settings
+            Briefing setup
           </p>
           <h2 className="mt-2 text-lg font-semibold text-[var(--text-strong)]">
             Morning briefing
           </h2>
           <p className="mt-1 text-sm text-[var(--text-muted)]">
-            Choose the Gmail accounts Memora may read and when your briefing should arrive.
+            Tell Memora what matters, connect Gmail, and choose when your briefing should arrive.
           </p>
         </div>
         {preference ? (
@@ -1850,6 +2144,74 @@ function DailyBriefingPreferencePanel() {
         </div>
       ) : (
         <form className="mt-4" onSubmit={savePreference}>
+          <fieldset>
+            <legend className="text-sm font-semibold text-[var(--text-strong)]">
+              <span className="mr-2 text-[var(--accent)]">1</span>
+              Your age range
+            </legend>
+            <p className="mt-1 text-xs leading-5 text-[var(--text-muted)]">
+              Used only when an email includes an age eligibility rule.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {OPPORTUNITY_AGE_GROUPS.map(([value, label]) => {
+                const selected = ageGroup === value;
+
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => setAgeGroup(value)}
+                    className={`h-9 rounded-lg border px-3 text-sm font-medium transition ${
+                      selected
+                        ? "border-[var(--accent)] bg-[var(--send-bg)] text-[var(--send-text)]"
+                        : "border-[var(--border-soft)] bg-[var(--surface)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
+
+          <fieldset className="mt-5 border-t border-[var(--border-soft)] pt-4">
+            <legend className="text-sm font-semibold text-[var(--text-strong)]">
+              <span className="mr-2 text-[var(--accent)]">2</span>
+              What should Memora prioritize?
+            </legend>
+            <p className="mt-1 text-xs leading-5 text-[var(--text-muted)]">
+              Pick the important mail you want surfaced every morning.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {OPPORTUNITY_INTERESTS.map(([value, label]) => {
+                const selected = interests.includes(value);
+
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => toggleInterest(value)}
+                    className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-sm font-medium transition ${
+                      selected
+                        ? "border-[var(--accent)] bg-[var(--surface-hover)] text-[var(--text-strong)]"
+                        : "border-[var(--border-soft)] bg-[var(--surface)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
+                    }`}
+                  >
+                    {selected ? <Check className="h-3.5 w-3.5" /> : null}
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
+
+          <div className="mt-5 border-t border-[var(--border-soft)] pt-4">
+            <p className="mb-2 text-sm font-semibold text-[var(--text-strong)]">
+              <span className="mr-2 text-[var(--accent)]">3</span>
+              Delivery
+            </p>
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="text-sm text-[var(--text-secondary)]">
               <span className="mb-1.5 block font-medium">Delivery time</span>
@@ -1898,9 +2260,11 @@ function DailyBriefingPreferencePanel() {
               </select>
             </label>
           </div>
+          </div>
 
-          <fieldset className="mt-4">
-            <legend className="text-sm font-medium text-[var(--text-secondary)]">
+          <fieldset className="mt-5 border-t border-[var(--border-soft)] pt-4">
+            <legend className="text-sm font-semibold text-[var(--text-strong)]">
+              <span className="mr-2 text-[var(--accent)]">4</span>
               Gmail accounts included
             </legend>
             {accounts.length === 0 ? (

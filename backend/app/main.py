@@ -39,6 +39,9 @@ from backend.app.api.routes.daily_briefings import (
 )
 from backend.app.api.routes.documents import router as documents_router
 from backend.app.api.routes.emails import router as emails_router
+from backend.app.api.routes.opportunity_preferences import (
+    router as opportunity_preferences_router,
+)
 
 
 @asynccontextmanager
@@ -129,6 +132,7 @@ app.include_router(birthdays_router)
 app.include_router(daily_briefings_router)
 app.include_router(documents_router)
 app.include_router(emails_router)
+app.include_router(opportunity_preferences_router)
 
 
 @app.get("/health")
