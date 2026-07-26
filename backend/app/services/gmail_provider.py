@@ -15,6 +15,7 @@ from backend.app.services.email_intelligence import (
 from backend.app.services.email_sync import (
     EmailProviderFetchRequest,
     EmailProviderFetchResult,
+    EmailProviderMessageNotFoundError,
     EmailProviderRetryableError,
     EmailProviderSyncError,
     EmailSyncMessagePayload,
@@ -403,7 +404,11 @@ class GmailProviderClient:
             raise EmailProviderSyncError("Gmail message listing failed.") from error
 
         message_ids = self._message_ids(list_response.get("messages"))
-        messages, failed_message_ids = self._fetch_message_payloads(
+        (
+            messages,
+            failed_message_ids,
+            missing_message_ids,
+        ) = self._fetch_message_payloads(
             account=request.account,
             message_ids=message_ids,
         )
@@ -419,12 +424,18 @@ class GmailProviderClient:
             messages=messages,
             next_page_token=next_page_token,
             sync_token=sync_token,
+            deleted_external_message_ids=missing_message_ids,
             sync_metadata={
                 "gmail_sync_mode": "full",
                 "gmail_result_size_estimate": list_response.get(
                     "resultSizeEstimate"
                 ),
                 "gmail_mapping_failures": failed_message_ids,
+                **(
+                    {"gmail_missing_message_ids": missing_message_ids}
+                    if missing_message_ids
+                    else {}
+                ),
             },
             provider_metadata={
                 "provider": "gmail",
@@ -450,7 +461,11 @@ class GmailProviderClient:
             raise EmailProviderSyncError("Gmail history listing failed.") from error
 
         changed_ids, deleted_ids = self._history_message_ids(history_response)
-        messages, failed_message_ids = self._fetch_message_payloads(
+        (
+            messages,
+            failed_message_ids,
+            missing_message_ids,
+        ) = self._fetch_message_payloads(
             account=request.account,
             message_ids=changed_ids,
         )
@@ -469,11 +484,18 @@ class GmailProviderClient:
                 if next_page_token
                 else latest_history_id or request.sync_token
             ),
-            deleted_external_message_ids=deleted_ids,
+            deleted_external_message_ids=list(
+                dict.fromkeys([*deleted_ids, *missing_message_ids])
+            ),
             sync_metadata={
                 "gmail_sync_mode": "incremental",
                 "gmail_history_events": len(history_response.get("history") or []),
                 "gmail_mapping_failures": failed_message_ids,
+                **(
+                    {"gmail_missing_message_ids": missing_message_ids}
+                    if missing_message_ids
+                    else {}
+                ),
             },
             provider_metadata={"provider": "gmail"},
         )
@@ -483,9 +505,10 @@ class GmailProviderClient:
         *,
         account: EmailAccount,
         message_ids: list[str],
-    ) -> tuple[list[EmailSyncMessagePayload], list[str]]:
+    ) -> tuple[list[EmailSyncMessagePayload], list[str], list[str]]:
         messages: list[EmailSyncMessagePayload] = []
         failed_message_ids: list[str] = []
+        missing_message_ids: list[str] = []
 
         for message_id in message_ids:
             try:
@@ -506,6 +529,12 @@ class GmailProviderClient:
                     extra={"gmail_message_id": message_id},
                     exc_info=True,
                 )
+            except EmailProviderMessageNotFoundError:
+                missing_message_ids.append(message_id)
+                logger.info(
+                    "Gmail message no longer exists; marking it deleted",
+                    extra={"gmail_message_id": message_id},
+                )
             except EmailProviderRetryableError:
                 raise
             except Exception:
@@ -515,7 +544,7 @@ class GmailProviderClient:
                     extra={"gmail_message_id": message_id},
                 )
 
-        return messages, failed_message_ids
+        return messages, failed_message_ids, missing_message_ids
 
     def _message_ids(self, items: Any) -> list[str]:
         return list(

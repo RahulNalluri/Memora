@@ -5,6 +5,9 @@ from backend.app.services.gmail_provider import (
     GmailProviderClient,
     GmailMessageMappingError,
 )
+from backend.app.services.email_sync import (
+    EmailProviderMessageNotFoundError,
+)
 
 
 class FakeEmailAccount:
@@ -307,6 +310,37 @@ def test_gmail_provider_fetches_and_maps_messages() -> None:
         '"funding opportunity" "business opportunity" discount coupon cashback '
         '"special offer" "limited time offer"}'
     )
+
+
+def test_gmail_provider_marks_missing_message_as_deleted() -> None:
+    class MissingMessageAPIClient(FakeGmailAPIClient):
+        def get_message(self, *, account, message_id):
+            if message_id == "msg-2":
+                raise EmailProviderMessageNotFoundError(
+                    "Requested entity was not found."
+                )
+            return super().get_message(
+                account=account,
+                message_id=message_id,
+            )
+
+    provider = GmailProviderClient(api_client=MissingMessageAPIClient())
+
+    class Request:
+        account = FakeEmailAccount()
+        since = None
+        page_token = None
+        sync_token = None
+        limit = 25
+
+    result = provider.fetch_messages(Request())
+
+    assert [message.external_message_id for message in result.messages] == [
+        "msg-1"
+    ]
+    assert result.deleted_external_message_ids == ["msg-2"]
+    assert result.sync_metadata["gmail_mapping_failures"] == []
+    assert result.sync_metadata["gmail_missing_message_ids"] == ["msg-2"]
 
 
 def test_gmail_provider_sets_profile_cursor_after_final_full_page() -> None:

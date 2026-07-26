@@ -7,6 +7,7 @@ from typing import Any, Protocol
 from backend.app.db.models import EmailAccount
 from backend.app.services.email_sync import (
     EmailIncrementalSyncCursorExpiredError,
+    EmailProviderMessageNotFoundError,
     EmailProviderRetryableError,
     EmailProviderSyncError,
 )
@@ -309,6 +310,13 @@ class GmailAPIAdapter:
             raise EmailIncrementalSyncCursorExpiredError(
                 "Gmail history cursor expired; a full sync is required."
             ) from error
+
+        if operation == "get_message" and error.status_code == 404:
+            logger.info(
+                "Gmail message disappeared before it could be fetched",
+                extra=log_extra,
+            )
+            raise EmailProviderMessageNotFoundError(str(error)) from error
 
         logger.exception(
             "Non-retryable Gmail transport error",

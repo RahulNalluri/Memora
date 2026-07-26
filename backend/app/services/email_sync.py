@@ -41,6 +41,10 @@ class EmailIncrementalSyncCursorExpiredError(EmailProviderSyncError):
     pass
 
 
+class EmailProviderMessageNotFoundError(EmailProviderSyncError):
+    pass
+
+
 class EmailSyncCancelledError(EmailSyncServiceError):
     pass
 

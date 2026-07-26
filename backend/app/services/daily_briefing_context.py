@@ -23,9 +23,6 @@ from backend.app.services.habit_dashboard import HabitDashboardService
 from backend.app.services.opportunity_preference import (
     OpportunityPreferenceService,
 )
-from backend.app.services.opportunity_preference import (
-    OpportunityPreferenceService,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -45,9 +42,6 @@ class DailyBriefingContextService:
         self.settings = get_settings()
         self.birthday_service = birthday_service or BirthdayService(db=db)
         self.email_service = email_service or EmailService(db=db)
-        self.opportunity_preference_service = OpportunityPreferenceService(
-            db=db
-        )
         self.opportunity_preference_service = OpportunityPreferenceService(
             db=db
         )
@@ -196,11 +190,6 @@ class DailyBriefingContextService:
                 user_id=user_id
             )
         )
-        opportunity_preference = (
-            self.opportunity_preference_service.get_preference(
-                user_id=user_id
-            )
-        )
 
         items = [
             DailyBriefingSourceItem(
@@ -229,18 +218,6 @@ class DailyBriefingContextService:
                     "status": email.status,
                     "importance_score": email.importance_score,
                     "importance_reason": email.importance_reason,
-                    "selection_reason": (
-                        self.opportunity_preference_service.selection_reason(
-                            email,
-                            opportunity_preference,
-                        )
-                    ),
-                    "matched_interests": (
-                        self.opportunity_preference_service.matching_interests(
-                            email,
-                            opportunity_preference,
-                        )
-                    ),
                     "selection_reason": (
                         self.opportunity_preference_service.selection_reason(
                             email,

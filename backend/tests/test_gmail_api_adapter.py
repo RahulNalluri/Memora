@@ -1,6 +1,7 @@
 import pytest
 
 from backend.app.services.email_sync import (
+    EmailProviderMessageNotFoundError,
     EmailProviderRetryableError,
     EmailProviderSyncError,
 )
@@ -283,6 +284,23 @@ def test_adapter_maps_non_retryable_transport_errors() -> None:
         adapter.get_message(
             account=FakeEmailAccount(),
             message_id="msg-1",
+        )
+
+
+def test_adapter_maps_missing_gmail_message() -> None:
+    class MissingMessageTransport(FakeGmailTransport):
+        def get_user_message(self, **kwargs):
+            raise GmailTransportError(
+                "Requested entity was not found.",
+                status_code=404,
+            )
+
+    adapter = GmailAPIAdapter(transport=MissingMessageTransport())
+
+    with pytest.raises(EmailProviderMessageNotFoundError):
+        adapter.get_message(
+            account=FakeEmailAccount(),
+            message_id="deleted-message",
         )
 
 
