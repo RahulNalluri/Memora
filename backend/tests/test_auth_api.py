@@ -83,7 +83,20 @@ def test_auth_me_rejects_invalid_bearer_token(
 
 def test_auth_me_supports_phase_one_fallback(
     client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    settings = Settings(
+        auth_required=False,
+        jwt_secret_key=(
+            "a-secure-test-secret-with-at-least-32-characters"
+        ),
+        _env_file=None,
+    )
+    monkeypatch.setattr(
+        "backend.app.api.dependencies.get_settings",
+        lambda: settings,
+    )
+
     response = client.get("/auth/me")
 
     assert response.status_code == 200
